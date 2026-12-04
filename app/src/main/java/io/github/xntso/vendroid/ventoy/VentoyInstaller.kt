@@ -32,6 +32,8 @@ class VentoyInstaller(
         device: RawBlockDevice,
         options: VentoyInstallOptions = VentoyInstallOptions(),
         onProgress: (VentoyInstallProgress) -> Unit = {},
+        onMediaMutating: () -> Unit = {},
+        onMediaMutated: () -> Unit = {},
     ): VentoyInstallPlan {
         require(options.secureBoot) {
             "Secure Boot is always enabled in this version."
@@ -47,10 +49,12 @@ class VentoyInstaller(
         }
         prepareWritableImages(plan).use { prepared ->
             onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
+            onMediaMutating()
             zeroInstallAreas(device)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
             writePartitionLayout(device, plan)
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
@@ -86,6 +90,7 @@ class VentoyInstaller(
     fun upgrade(
         device: RawBlockDevice,
         onProgress: (VentoyInstallProgress) -> Unit = {},
+        onMediaMutated: () -> Unit = {},
     ): VentoyDiskInfo {
         onProgress(VentoyInstallProgress(VentoyInstallStage.ValidatingPayload))
         payload.validate()
@@ -137,6 +142,7 @@ class VentoyInstaller(
                 preservedVentoyUuid = preservedUuid,
                 preservedDiskSignature = preservedDiskSignature,
             )
+            onMediaMutated()
             device.flush()
             onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
             verifyGpt(device, plan)
@@ -167,6 +173,7 @@ class VentoyInstaller(
                     preservedDiskSignature = preservedDiskSignature,
                 )
             }
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress, preserveTail = true)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))

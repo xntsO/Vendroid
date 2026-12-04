@@ -130,7 +130,7 @@ class VentoyScanRequestTest {
         viewModel: ConfirmOperationActivityViewModel,
         request: VentoyScanRequest,
         readDrive: suspend () -> VentoyDriveScanResult,
-    ) = runVentoyScan(viewModel, request, false, false, {}, readDrive)
+    ) = runVentoyScan(viewModel, request, false, false, {}, readDrive = readDrive)
 
     private fun readyViewModel() = ConfirmOperationActivityViewModel().apply {
         init(VENTOY_INSTALL_URI, device, Intents.OPERATION_VENTOY_INSTALL)

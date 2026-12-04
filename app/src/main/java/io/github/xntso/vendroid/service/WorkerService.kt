@@ -62,6 +62,7 @@ import io.github.xntso.vendroid.utils.withHeartbeat
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPayload
 import io.github.xntso.vendroid.ventoy.VentoyPayloadCache
 import kotlinx.coroutines.CancellationException
@@ -485,18 +486,36 @@ class WorkerService : LifecycleService() {
                         VentoyPayloadCache(noBackupFilesDir).load(version)
                     } ?: VentoyPayload.fromAssets(assets)
                     val installer = VentoyInstaller(payload, scratchDir = cacheDir)
+                    val refreshMediaIdentity = {
+                        if (mVentoyOptions.expectedMediaIdentity != null) {
+                            runCatching { VentoyMediaIdentity.capture(rawBlockDevice, selectedLun) }
+                                .getOrNull()
+                                ?.let { updated ->
+                                    mVentoyOptions = mVentoyOptions.copy(expectedMediaIdentity = updated)
+                                }
+                        }
+                    }
                     // Payload checks and cache flushes can outlast the UI's progress timeout.
                     withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                         if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
                             installer.upgrade(
                                 device = rawBlockDevice,
                                 onProgress = ::sendVentoyProgressUpdate,
+                                onMediaMutated = refreshMediaIdentity,
                             )
                         } else {
                             installer.install(
                                 device = rawBlockDevice,
                                 options = mVentoyOptions.toInstallOptions(),
                                 onProgress = ::sendVentoyProgressUpdate,
+                                onMediaMutating = {
+                                    mVentoyOptions.expectedMediaIdentity?.let { identity ->
+                                        mVentoyOptions = mVentoyOptions.copy(
+                                            expectedMediaIdentity = identity.copy(allowZeroedOnRetry = true),
+                                        )
+                                    }
+                                },
+                                onMediaMutated = refreshMediaIdentity,
                             )
                         }
                     }

@@ -151,6 +151,52 @@ class CardReaderSupportTest {
     }
 
     @Test
+    fun `media identity tolerates an unreadable GPT header sector so degraded GPT repair still scans`() {
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(1024 * 1024, 512)).apply {
+            write(0, ByteArray(512) { 0x11 })
+            write(512, ByteArray(512) { 0x22 })
+            write(sizeBytes - 512, ByteArray(512) { 0x33 })
+        }
+        val unreadablePrimaryGpt = object : io.github.xntso.vendroid.ventoy.RawBlockDevice by backing {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                if (offset == 512L) throw IOException("Primary GPT sector unreadable")
+                backing.read(offset, destination, destinationOffset, length)
+            }
+        }
+
+        val identity = VentoyMediaIdentity.capture(unreadablePrimaryGpt, lun = 0)
+        assertNull(identity.gptHeaderSha256)
+        identity.verifyMatches(unreadablePrimaryGpt, actualLun = 0)
+
+        // Swapping in a different card still fails via the readable sectors.
+        val differentCard = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(1024 * 1024, 512)).apply {
+            write(0, ByteArray(512) { 0x99.toByte() })
+            write(sizeBytes - 512, ByteArray(512) { 0x33 })
+        }
+        assertThrows<MediaChangedException> { identity.verifyMatches(differentCard, actualLun = 0) }
+    }
+
+    @Test
+    fun `retry after zeroing accepts the zeroed same-size card while rejecting a different populated card`() {
+        val original = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(1024 * 1024, 512)).apply {
+            write(0, ByteArray(512) { 0x11 })
+            write(512, ByteArray(512) { 0x22 })
+            write(sizeBytes - 512, ByteArray(512) { 0x33 })
+        }
+        val retryIdentity = VentoyMediaIdentity.capture(original, lun = 0).copy(allowZeroedOnRetry = true)
+
+        // Same drive after zeroInstallAreas wiped head and tail passes reconnect retry.
+        val zeroedSameDrive = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(1024 * 1024, 512))
+        retryIdentity.verifyMatches(zeroedSameDrive, actualLun = 0)
+
+        // Swapping in a different populated card of the same size is still blocked.
+        val differentCard = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(1024 * 1024, 512)).apply {
+            write(0, ByteArray(512) { 0x77 })
+        }
+        assertThrows<MediaChangedException> { retryIdentity.verifyMatches(differentCard, actualLun = 0) }
+    }
+
+    @Test
     fun `selectBlockDeviceForJob honors non-zero targetLun and classifies missing slots`() {
         val lun1 = MemoryBufferBlockDeviceDriver(1024 * 1024, 512)
         val lun2 = MemoryBufferBlockDeviceDriver(2 * 1024 * 1024, 512)
@@ -185,7 +231,14 @@ class CardReaderSupportTest {
             VentoyLogicalUnit(lun = 1, sizeBytes = 16L * 1024 * 1024 * 1024, blockSize = 512),
             VentoyLogicalUnit(lun = 2, sizeBytes = 32L * 1024 * 1024 * 1024, blockSize = 512),
         )
-        val identity = VentoyMediaIdentity(1, luns[0].sizeBytes, 512, "a".repeat(64), "b".repeat(64))
+        val identity = VentoyMediaIdentity(
+            lun = 1,
+            sizeBytes = luns[0].sizeBytes,
+            blockSize = 512,
+            headSha256 = "a".repeat(64),
+            gptHeaderSha256 = "b".repeat(64),
+            tailSha256 = "c".repeat(64),
+        )
 
         viewModel.setVentoyScanResult(
             diskInfo = null,
