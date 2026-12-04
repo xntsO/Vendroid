@@ -18,7 +18,6 @@
     <string name="unknown_filename" comment="Placeholder file name">Nomene file non connotu</string>
     <string name="permission_denied_for_usb_device" comment="Displayed in a toast when the usb permission is denied">Permissu po su dispositivu USB %1$s negau</string>
     <string name="usb_device_was_unplugged" comment="Displayed in a toast when the USB device is unplugged">Dispositivu USB stacau</string>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">Iscrii un\'imagine</string>
     <string name="style" comment="Title of the menu that allows selecting the app color scheme">Stili</string>
     <string name="device_setting" comment="Style menu option that selects the device default light/dark theme">Impostatzione globali</string>
     <string name="light" comment="Style menu option that selects the light theme">Craru</string>
@@ -46,8 +45,6 @@
     <string name="continue_" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has no gravity sensor; when pressed the operation starts.">Sighi</string>
     <string name="lay_your_device_flat" comment="Title of the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor">Pone su dispositivi in una mesa e no \'ddu tochis</string>
     <string name="skip" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor; when pressed the flat check is skipped and the operation starts.">Sarta</string>
-    <string name="developed_by" comment="Displayed in the about page; parameters are: author name, the word &quot;contributors&quot; (translated separately), &quot;GitHub&quot;">Svilupau de %1$s e aterus %2$s.\nSu codixi sorgente s\'agatat in %3$s.\nDistribuiu cun licentzia GNU GPLv3.</string>
-    <string name="contributors" comment="Part of the following sentence: &quot;Developed by Author Name and other contributors&quot;">bolontarius</string>
     <string name="verifying_image" comment="Title of the progress page while an image is being verified">Verificandu s\'imagine</string>
     <string name="writing_image" comment="Title of the progress page while an image is being written">Iscriendu s\'imagine</string>
     <string name="please_avoid_using_your_device" comment="Subtitle of the progress page while an image is being written">Non imprees su dispositivu</string>
@@ -92,5 +89,4 @@
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">Su traballu de iscritura pari chi siat blocau. Prova un\'atra bia.</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Unu tentativu de iscritura est partiu però calincuna informatzione no\' est erribada. Po favore, prova un\'atra bia.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Ci podes, naranosì de custu problema in GitHub, narandunosì totu su ci as fatu chi a portau a custu errore.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Problemas in GitHub</string>
 </resources>

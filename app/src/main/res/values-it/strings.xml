@@ -32,7 +32,6 @@
     <string name="write_image">Scrivi immagine</string>
     <string name="skip">Salta</string>
     <string name="lay_your_device_flat">Appoggia il dispositivo su un tavolo e non toccarlo</string>
-    <string name="contributors">volontariз</string>
     <string name="verifying_image">Verifica immagine</string>
     <string name="writing_image">Scrittura immagine</string>
     <string name="please_avoid_using_your_device">Evita di usare il dispositivo</string>
@@ -71,7 +70,6 @@
     <string name="notification_verify_progress_title">Verifica immagine…</string>
     <string name="style">Tema</string>
     <string name="notification_write_no_notifications_text">Attiva le notifiche per l\'avanzamento • Scrittura di %1$s su %2$s</string>
-    <string name="write_an_image">Scrivi un\'immagine</string>
     <string name="notification_write_progress_content">%1$s su %2$s</string>
     <string name="a_regular_windows_iso_won_t_work">Una normale ISO di Windows non funziona con Vendroid, a meno che non sia stata appositamente preparata per essere scritta con Vendroid, Etcher o dd.</string>
     <string name="connect_a_usb_drive">Collega un dispositivo USB</string>
@@ -80,9 +78,6 @@
     <string name="image_to_write">Immagine da scrivere</string>
     <string name="continue_">Continua</string>
     <string name="lay_your_device_flat_no_accel">Appoggia il dispositivo su un tavolo prima di continuare.</string>
-    <string name="developed_by">Sviluppato da %1$s e altrз %2$s.
-\nCodice sorgente disponibile su %3$s.
-\nDistribuito con licenza GNU GPLv3.</string>
     <string name="perhaps_your_usb_port_is_dirty">Forse la porta USB è sporca, l\'adattatore è difettoso, o il tuo dispositivo non riesce a fornire abbastanza potenza elettrica. Considera di provare un altro adattatore o dispositivo.</string>
     <string name="usb_device_reconnected_resuming">Dispositivo USB ricollegato, ripresa operazione</string>
     <string name="missing_permission_to_access_the_usb_device">Privilegi assenti per usare il dispositivo USB</string>
@@ -94,5 +89,4 @@
     <string name="no_destination_device_selected">Nessun dispositivo di destinazione selezionato</string>
     <string name="worker_null_device_error">È stato avviato un tentativo di scrittura ma purtroppo alcune informazioni non sono pervenute. Per favore, prova di nuovo.</string>
     <string name="please_report_fatal_issue">Se possibile, segnala il problema su GitHub, includendo i passaggi intrapresi che hanno portato a questo errore.</string>
-    <string name="view_github_issues">Problemi su GitHub</string>
 </resources>

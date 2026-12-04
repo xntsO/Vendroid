@@ -16,7 +16,6 @@
     <string name="notification_verify_progress_content">%1$s terhadap %2$s</string>
     <string name="permission_denied_for_usb_device">Izin ditolak untuk perangkat USB %1$s</string>
     <string name="usb_device_was_unplugged">Perangkat USB dicabut</string>
-    <string name="write_an_image">Menulis image</string>
     <string name="style">Gaya</string>
     <string name="device_setting">Pengaturan perangkat</string>
     <string name="light">Terang</string>
@@ -46,10 +45,6 @@
     <string name="connect_a_usb_drive">Hubungkan drive USB</string>
     <string name="skip">Lewati</string>
     <string name="lay_your_device_flat">Letakkan perangkat Anda di atas meja dan jangan menyentuhnya</string>
-    <string name="contributors">kontributor</string>
-    <string name="developed_by">Dikembangkan oleh %1$s dan %2$s lainnya. 
-\nKode sumber tersedia di %3$s. 
-\nDilisensikan di bawah lisensi GNU GPLv3.</string>
     <string name="verifying_image" comment="Title of the progress page while an image is being verified">Memverifikasi image</string>
     <string name="writing_image" comment="Title of the progress page while an image is being written">Menulis image</string>
     <string name="please_avoid_using_your_device" comment="Subtitle of the progress page while an image is being written">Harap hindari penggunaan perangkat Anda</string>
@@ -93,5 +88,4 @@
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">Proses penulisan tampaknya macet. Silakan coba lagi.</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Upaya penulisan telah dimulai tetapi sayangnya beberapa informasi hilang di tengah jalan. Silakan coba lagi.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Jika memungkinkan, silakan laporkan masalah ini di GitHub beserta langkah-langkah yang menyebabkan kesalahan ini.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Lihat isu GitHub</string>
 </resources>

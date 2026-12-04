@@ -1,8 +1,6 @@
 package io.github.xntso.vendroid.ventoy
 
-import android.net.Uri
 import io.github.xntso.vendroid.MemoryBufferBlockDeviceDriver
-import io.github.xntso.vendroid.VendroidApplication
 import io.github.xntso.vendroid.massstorage.CacheSynchronizingBlockDevice
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
 import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
@@ -16,16 +14,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
-import org.junit.jupiter.api.extension.ExtendWith
-import org.robolectric.annotation.Config
-import tech.apter.junit.jupiter.robolectric.RobolectricExtension
 import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.time.Duration
@@ -1442,32 +1435,6 @@ private class CountingBlockDeviceDriver(
     }
 }
 
-@ExtendWith(RobolectricExtension::class)
-@Config(application = VendroidApplication::class)
-class VentoyVolumeManagerTest {
-    @Test
-    fun `lists copies and deletes supported images`() {
-        val root = FakeDocumentNode("Ventoy", Uri.parse("content://vendroid/root"), isDirectory = true)
-        root.children += FakeDocumentNode("boot.iso", Uri.parse("content://vendroid/boot.iso"), isFile = true, bytes = byteArrayOf(1))
-        root.children += FakeDocumentNode("notes.txt", Uri.parse("content://vendroid/notes.txt"), isFile = true, bytes = byteArrayOf(2))
-        val streams = mutableMapOf<Uri, ByteArrayOutputStream>()
-        val source = Uri.parse("content://vendroid/source.img")
-        val manager = VentoyVolumeManager(
-            root = root,
-            openInputStream = { uri -> if (uri == source) ByteArrayInputStream(byteArrayOf(3, 4, 5)) else null },
-            openOutputStream = { uri ->
-                streams.getOrPut(uri) { ByteArrayOutputStream() }
-            },
-        )
-
-        assertEquals(listOf("boot.iso"), manager.listImages().map { it.name })
-        val copied = manager.copyImage(source, "source.img")
-        assertEquals(byteArrayOf(3, 4, 5).toList(), streams.getValue(copied.uri).toByteArray().toList())
-        assertTrue(manager.deleteImage(copied))
-        assertFalse(manager.listImages().any { it.uri == copied.uri })
-    }
-}
-
 private fun syntheticPayload(version: String = "1.1.16"): VentoyPayload =
     VentoyPayload.fromBytes(version, syntheticPayloadFiles(version))
 
@@ -1706,34 +1673,4 @@ private fun rootEntryOffset(device: RawBlockDevice, plan: VentoyInstallPlan): Lo
     val rootCluster = bootSector.readUInt32Le(96)
     val clusterSize = 1 shl ((bootSector[108].toInt() and 0xff) + (bootSector[109].toInt() and 0xff))
     return clusterHeapOffset * 512 + (rootCluster - 2) * clusterSize
-}
-
-private class FakeDocumentNode(
-    override val name: String,
-    override val uri: Uri,
-    override val isFile: Boolean = false,
-    override val isDirectory: Boolean = false,
-    bytes: ByteArray = ByteArray(0),
-) : VentoyDocumentNode {
-    val children = mutableListOf<FakeDocumentNode>()
-    private var deleted = false
-    override val length: Long = bytes.size.toLong()
-
-    override fun listFiles(): List<VentoyDocumentNode> =
-        children.filterNot { it.deleted }
-
-    override fun createFile(mimeType: String, displayName: String): VentoyDocumentNode {
-        val child = FakeDocumentNode(
-            name = displayName,
-            uri = Uri.parse("content://vendroid/$displayName"),
-            isFile = true,
-        )
-        children += child
-        return child
-    }
-
-    override fun delete(): Boolean {
-        deleted = true
-        return true
-    }
 }

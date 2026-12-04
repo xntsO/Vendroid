@@ -10,7 +10,6 @@
     <string name="unknown_filename">Ismeretlen fájl</string>
     <string name="permission_denied_for_usb_device">Engedély megtagadva a(z) %1$s USB eszköznek</string>
     <string name="usb_device_was_unplugged">USB eszköz eltávolítva</string>
-    <string name="write_an_image">Egy lemezkép írása</string>
     <string name="device_setting">Eszközbeállítás</string>
     <string name="cancel">Vissza</string>
     <string name="write_finished">Írás befejezve</string>
@@ -33,9 +32,6 @@
     <string name="writing_the_image_will_erase">A lemezkép írása az összes adatot törlölni fogja a céleszközről</string>
     <string name="write_image">Lemezkép írás indítása</string>
     <string name="lay_your_device_flat_no_accel">Folytatás előtt helyzze az eszközt lapos felületre.</string>
-    <string name="developed_by">Fejlesztve %1$s és %2$s által.
-\nA forráskód elérhető itt %3$s.
-\nA GNU GPLv3 alatt licencelve.</string>
     <string name="confirm_operation">Megerősítés</string>
     <string name="lay_your_device_flat">Helyezze az eszközt lapos felületre és ne nyúljon hozzá</string>
     <string name="about">Rólunk</string>
@@ -43,7 +39,6 @@
     <string name="grant_access">Hozzáférés engedélyezése</string>
     <string name="continue_">Folytatás</string>
     <string name="skip">Kihagyás</string>
-    <string name="contributors">közreműködők</string>
     <string name="dark">Sötét</string>
     <string name="permission_granted">Engedély megadva</string>
     <string name="verifying_image">Lemezkép ellenőrzése</string>
@@ -93,5 +88,4 @@
     <string name="try_again">Próbálja újra</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Az írási kísérlet elindult, de sajnos néhány információ elveszett út közben. Kérjük, próbálja meg újra.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Kérjük, jelentse ezt a problémát a GitHubon, és mellékelje azokat a lépéseket, amelyek ehhez a hibához vezettek.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">GitHub problémák</string>
 </resources>

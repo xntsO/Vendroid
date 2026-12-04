@@ -20,7 +20,6 @@
     <string name="notification_verify_progress_content">%1$s contra %2$s</string>
     <string name="permission_denied_for_usb_device">Permissão negada para dispositivo USB %1$s</string>
     <string name="usb_device_was_unplugged">O dispositivo USB foi desconectado</string>
-    <string name="write_an_image">Escrever uma imagem</string>
     <string name="style">Estilo</string>
     <string name="device_setting">Configuração do dispositivo</string>
     <string name="light">Claro</string>
@@ -53,16 +52,12 @@
     <string name="to">para</string>
     <string name="usb_drives_are_unreliable">Unidades USB não são confiáveis e o Android não concede permissões suficientes para recuperação automática. Temos que nos contentar com o que temos!</string>
     <string name="title_activity_confirm_operation">Confirmar operação</string>
-    <string name="developed_by">Desenvolvido por %1$s e outros %2$s.
-\nCódigo fonte disponível em %3$s.
-\nLicenciado sob a licença GNU GPLv3.</string>
     <string name="write_another_image">Escrever outra imagem</string>
     <string name="no_image_uri_provided">Nenhuma URI de imagem foi fornecida</string>
     <string name="confirm_operation">Confirmação da operação</string>
     <string name="representation_of_the_required_steps">Representação das etapas necessárias: desconectar, reconectar, conceder permissão</string>
     <string name="an_unknown_error_occurred">Ocorreu um erro desconhecido: %1$s</string>
     <string name="grant_access">Conceder acesso</string>
-    <string name="contributors">colaboradores</string>
     <string name="perhaps_your_usb_port_is_dirty">Talvez sua porta USB esteja suja, seu adaptador esteja com defeito ou seu dispositivo não forneça energia elétrica suficiente. Considere usar um adaptador ou dispositivo diferente.</string>
     <string name="how_did_this_happen">Como isso aconteceu?</string>
     <string name="try_again">Tentar novamente</string>
@@ -94,5 +89,4 @@
     <string name="service_timeout_message">O processo de escrita parece que congelou. Por favor, tente novamente.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Se você poder, por favor, relate este problema no GitHub junto com os passos que fizeram com este erro acontecesse.</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Uma tentativa de escrita foi inicada mas infelizmente algumas informações foram perdidas no caminho. Por favor tente novamente.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Ver problemas no GitHub</string>
 </resources>

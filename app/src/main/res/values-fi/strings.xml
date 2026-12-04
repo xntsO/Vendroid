@@ -14,7 +14,6 @@
     <string name="unknown_filename" comment="Placeholder file name">Tuntematon tiedosto nimi</string>
     <string name="permission_denied_for_usb_device" comment="Displayed in a toast when the usb permission is denied">%1$s USB-laitteen käyttöoikeus kiellettiin</string>
     <string name="usb_device_was_unplugged" comment="Displayed in a toast when the USB device is unplugged">USB-laite kytkettiin irti</string>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">Kirjoita levykuva</string>
     <string name="style" comment="Title of the menu that allows selecting the app color scheme">Tyyli</string>
     <string name="device_setting" comment="Style menu option that selects the device default light/dark theme">Laitteen asetus</string>
     <string name="light" comment="Style menu option that selects the light theme">Vaalea</string>
@@ -75,8 +74,6 @@
     <string name="destination_usb_device" comment="Label for the card that displays the details about the USB drive that is about to be used">Kohde USB-asema</string>
     <string name="lay_your_device_flat_no_accel" comment="Title of the dialog that forces the user to lay the device flat on a table before continuing, when the device has no gravity sensor">Aseta laitteesi tasaiselle pinnalle ennen jatkamista.</string>
     <string name="lay_your_device_flat" comment="Title of the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor">Aseta laitteesi tasaiselle pinnalle äläkä kosketa sitä</string>
-    <string name="developed_by" comment="Displayed in the about page; parameters are: author name, the word &quot;contributors&quot; (translated separately), &quot;GitHub&quot;">Kehittäjänä %1$s ja muut %2$s.\nLähdekoodi saatavilla %3$s sivustolta.\nLisensoitu GNU GPLv3 lisenssin mukaisesti.</string>
-    <string name="contributors" comment="Part of the following sentence: &quot;Developed by Author Name and other contributors&quot;">kehittäjät</string>
     <string name="getting_ready" comment="Displayed in the progress info indicator while no progress data is available">Valmistellaan…</string>
     <string name="write_a_review" comment="Displayed in a button on the success page">Kirjoita palaute</string>
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">Kirjoitus prosessi jäi jumiin. Ole hyvä ja yritä uudelleen.</string>
@@ -84,7 +81,6 @@
     <string name="perhaps_your_usb_port_is_dirty" comment="Message of the card that, when a USB disconnection is detected, teaches the user how it could have happened inadvertently">Voi olla, että USB-porttisi on likainen, adapterisi on viallinen, tai laitteesi ei pysty antamaan tarpeeksi virtaa. Harkitse eri adapterin tai laitteen käyttöä.</string>
     <string name="usb_drives_are_unreliable" comment="Message of the card that, when a recoverable error occurs, teaches the user why it could have happened">USB-asemat ovat epäluotettavia, eikä Android salli tarpeeksi käyttölupia jotta automaattinen toipuminen virheistä olisi mahdollista. Meidän täytyy pärjätä sillä mitä on!</string>
     <string name="the_usb_drive_stopped_responding" comment="Error message">USB-asema lopetti reagoimisen</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">GitHubin issues-sivu</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Kirjoittaminen aloitettiin, mutta valitettavasti jotkin tiedot menetettiin matkan varrella. Kokeile uudelleen.</string>
     <string name="notification_verify_progress_content" comment=" Notification content: &quot;{device name} against {file name}&quot;, used when the user has granted the notification permission; The notification title will be: &quot;Verifying image…&quot; and this string will show up right below it.">%1$s vasten %2$s</string>
     <string name="against" comment="As part of the sentence: &quot;Verifying DeviceName against FileName.iso&quot;; keep the same word order as English. Open an issue if it's not possible in your language.">vasten tiedostoa</string>

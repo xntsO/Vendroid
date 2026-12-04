@@ -12,7 +12,6 @@
     <string name="notification_write_tap_for_progress_text">Prosses üçün toxunun • %1$s - %2$s yazın</string>
     <string name="unknown_filename">Naməlum fayl adı</string>
     <string name="permission_denied_for_usb_device">USB cihazı üçün icazə rədd edildi %1$s</string>
-    <string name="write_an_image">İmaj yazın</string>
     <string name="style">Stil</string>
     <string name="device_setting">Device settings</string>
     <string name="light">İşıqlı</string>
@@ -37,7 +36,6 @@
     <string name="write_image">İmajı yazın</string>
     <string name="lay_your_device_flat_no_accel">Davam etməzdən əvvəl cihazınızı masanın üzərinə düz qoyun.</string>
     <string name="continue_">Davam edin</string>
-    <string name="contributors">töhfə verənlər</string>
     <string name="verifying_image">İmaj təsdiqlənir</string>
     <string name="writing_image">imaj yazılır</string>
     <string name="please_avoid_using_your_device">Zəhmət olmasa cihazınızdan istifadə etməyin</string>
@@ -75,9 +73,6 @@
     <string name="usb_device_was_unplugged">USB cihazı ayrıldı</string>
     <string name="a_regular_windows_iso_won_t_work">Adi bir Windows ISO faylı Vendroid ilə işləməyəcək, yalnız Etcher, dd və ya Droid ilə istifadə üçün xüsusi hazırlanıbsa işləyə bilər.</string>
     <string name="skip">Keç</string>
-    <string name="developed_by">%1$s və digər %2$s tərəfindən hazırlanmışdır.
-\nMənbə kodu %3$s-də mövcuddur.
-\nGNU GPLv3 lisenziyası ilə lisenziyalaşdırılıb.</string>
     <string name="would_you_like_to_be_notified">Bitirdikdə xəbərdar olmaq istərdinizmi\? Yalnız prosses yeniləmələri, spam və ya reklam yoxdur.</string>
     <string name="verifying">Doğrulanır</string>
     <string name="copying">Kopyalanır</string>
@@ -94,5 +89,4 @@
     <string name="service_timeout_message">Deyəsən yazı prosesi ilişib qalıb. Yenidən cəhd edin.</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Diskə yazma prosesi başlandı, lakin təəssüf ki, proses zamanı bəzi məlumatlar itdi. Zəhmət olmasa, yenidən cəhd edin.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Əgər mümkündürsə, bu problemi GitHub-da və bu xətaya gətirib çıxaran addımlarla birlikdə qeyd edin.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">\"GitHub issues\" -də görüntülə</string>
 </resources>

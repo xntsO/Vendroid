@@ -23,7 +23,6 @@
     <string name="notification_write_progress_title">Kalıp yazılıyor…</string>
     <string name="action_required">Eylem gerekli</string>
     <string name="usb_device_was_unplugged">USB aygıtı çıkarıldı</string>
-    <string name="write_an_image">Kalıp yaz</string>
     <string name="device_setting">Aygıt ayarları</string>
     <string name="light">Açık</string>
     <string name="notification_write_no_notifications_text">İlerleme için bildirimleri etkinleştirin - %1$s, %2$s aygıtına yazılıyor</string>
@@ -49,10 +48,6 @@
     <string name="lay_your_device_flat_no_accel">Devam etmeden önce aygıtınızı bir masanın üzerine düz bir şekilde yatırın.</string>
     <string name="continue_">Devam et</string>
     <string name="lay_your_device_flat">Aygıtınızı düz bir şekilde masaya yatırın ve dokunmayın</string>
-    <string name="developed_by">%1$s ve diğer %2$s tarafından geliştirildi.
-\nKaynak kodu %3$s adresinde bulunabilir.
-\nGNU GPLv3 lisansı altında lisanslandı.</string>
-    <string name="contributors">katkıda bulunanlar</string>
     <string name="verifying_image">Kalıp doğrulanıyor</string>
     <string name="writing_image">Kalıp yazılıyor</string>
     <string name="please_avoid_using_your_device">Lütfen aygıtınızı kullanmaktan kaçının</string>
@@ -92,7 +87,6 @@
     <string name="no_destination_device_selected">Hedef aygıt seçilmedi</string>
     <string name="service_timeout_message">Yazma işlemi takılmış gibi görünüyor. Lütfen tekrar deneyin.</string>
     <string name="worker_null_device_error">Bir yazma girişimi başlatıldı ancak ne yazık ki bazı bilgiler bu sırada kayboldu. Lütfen tekrar deneyin.</string>
-    <string name="view_github_issues">GitHub sorunlarını görüntüle</string>
     <string name="please_report_fatal_issue">Lütfen bu sorunu, bu hataya yol açan adımlarla birlikte GitHub\'da bildirin.</string>
     <string name="the_usb_drive_is_too_large" comment="Error message">USB bellek çok büyük ve Vendroid bunu desteklemiyor.</string>
 </resources>

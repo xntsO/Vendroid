@@ -14,7 +14,6 @@
     <string name="notification_verify_progress_title">הדמות מאומתת…</string>
     <string name="notification_verify_progress_content">%1$s כנגד %2$s</string>
     <string name="permission_denied_for_usb_device">ההרשאה להתקן ה־USB‏ %1$s נכשלה</string>
-    <string name="write_an_image">כתיבת דמות</string>
     <string name="style">סגנון</string>
     <string name="device_setting">הגדרות התקן</string>
     <string name="light">בהיר</string>
@@ -76,10 +75,6 @@
     <string name="select_a_usb_drive">בחירת כונן USB</string>
     <string name="a_regular_windows_iso_won_t_work">ISO רגיל של Windows לא יעבוד עם Vendroid, אלא אם כן עבר הכנות במיוחד לשימוש עם Etcher,‏ dd או Vendroid.</string>
     <string name="lay_your_device_flat_no_accel">יש להניח את המכשיר שלך במאוזן על שולחן בטרם המשך בתהליך.</string>
-    <string name="developed_by">פותח ע״י %1$s ו%2$s נוספים.
-\nקוד המקור זמין ב־%3$s.
-\nבכפוף לרישיון GPLv3 מבית גנו.</string>
-    <string name="contributors">מתנדבים</string>
     <string name="verifying_image">התמונה מאומתת</string>
     <string name="perhaps_your_usb_port_is_dirty">כנראה שחיבור ה־USB שלך מלוכלך, המתאם שלך פגום או שההתקן שלך לא יכול לספק מספיק חשמל. כדאי לנסות מתאם או התקן אחר.</string>
     <string name="usb_device_reconnected_resuming">התקן ה־USB חובר מחדש, התהליך ממשיך</string>
@@ -92,7 +87,6 @@
     <string name="no_image_uri_provided">לא סופקה כתובת תמונה מלאה</string>
     <string name="no_destination_device_selected">לא נבחר התקן יעד</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">החל ניסיון כתיבה אבל לרוע המזל חלק מהמידע אבד ברקע. נא לנסות שוב.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">הצגת תקלות ב־GitHub</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">אם אפשר, נא לדווח על התקלה הזאת ב־GitHub בצירוף צעדים שהובילו לשגיאה הזאת.</string>
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">כנראה שתהליך הכתיבה נתקע. נא לנסות שוב.</string>
 </resources>

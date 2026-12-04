@@ -17,7 +17,6 @@
     <string name="notification_write_tap_for_progress_text">Нажмите, чтобы увидеть прогресс • Запись %1$s в %2$s</string>
     <string name="permission_denied_for_usb_device">Отказано в доступе к USB-устройству %1$s</string>
     <string name="usb_device_was_unplugged">USB-устройство было отключено</string>
-    <string name="write_an_image">Записать образ</string>
     <string name="style">Стиль</string>
     <string name="device_setting">Настройки устройства</string>
     <string name="light">Светлая</string>
@@ -42,8 +41,6 @@
     <string name="lay_your_device_flat_no_accel">Прежде чем продолжить, положите устройство на стол.</string>
     <string name="continue_">Продолжить</string>
     <string name="skip">Пропустить</string>
-    <string name="developed_by">Разработана %1$s и другими %2$s.\nИсходный код доступен на %3$s.\nПод лицензией GNU GPLv3.</string>
-    <string name="contributors">участниками</string>
     <string name="verifying_image">Образ проверяется</string>
     <string name="writing_image">Образ записывается</string>
     <string name="no_thanks">Нет, спасибо</string>
@@ -91,6 +88,5 @@
     <string name="no_image_uri_provided">Образ не выбран</string>
     <string name="no_destination_device_selected">Целевое устройство не выбрано</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Если вы можете, сообщите об этой проблеме на GitHub вместе с шагами, которые привели к этой ошибке.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Просмотр проблем на GitHub</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Была начата попытка записи, но, к сожалению, часть информации была утеряна. Пожалуйста, попробуйте еще раз.</string>
 </resources>

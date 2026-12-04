@@ -22,7 +22,6 @@
     <string name="notification_verify_progress_content">%1$s contra %2$s</string>
     <string name="permission_denied_for_usb_device">Permissão negada para dispositivo USB %1$s</string>
     <string name="usb_device_was_unplugged">O dispositivo USB foi desconectado</string>
-    <string name="write_an_image">Escreva uma imagem</string>
     <string name="style">Estilo</string>
     <string name="device_setting">Configurações do dispositivo</string>
     <string name="dark">Escuro</string>
@@ -49,10 +48,6 @@
     <string name="continue_">Continuar</string>
     <string name="lay_your_device_flat">Coloque o dispositivo numa mesa e não toque nele</string>
     <string name="skip">Ignorar</string>
-    <string name="developed_by">Desenvolvido por %1$s e outros %2$s.
-\nCódigo fonte disponível em %3$s.
-\nLicenciado sob a licença GNU GPLv3.</string>
-    <string name="contributors">colaboradores</string>
     <string name="verifying_image">A verificar imagem</string>
     <string name="writing_image">A escrever imagem</string>
     <string name="please_avoid_using_your_device">Por favor, evite utilizar seu dispositivo</string>
@@ -93,6 +88,5 @@
     <string name="service_timeout_message">O processo de escrita parece estar preso. Por favor, tente novamente.</string>
     <string name="worker_null_device_error">Uma tentativa de escrita foi iniciada, mas infelizmente algumas informações foram perdidas. Por favor, tente novamente.</string>
     <string name="please_report_fatal_issue">Por favor, relate esse problema no GitHub junto com as etapas que levaram a esse erro, se possível.</string>
-    <string name="view_github_issues">Ver problemas no GitHub</string>
     <string name="the_usb_drive_is_too_large" comment="Error message">A unidade USB é grande demais e o Vendroid não a apoia.</string>
 </resources>

@@ -41,7 +41,6 @@
     <string name="notification_verify_progress_content">%1$s در برابر %2$s</string>
     <string name="dynamic_colors">رنگ‌های پویا</string>
     <string name="usb_device_was_unplugged">دستگاه USB جدا شد</string>
-    <string name="write_an_image">نوشتن تصویر</string>
     <string name="is_this_a_windows_iso">آیا این یک ISO ویندوز است؟</string>
     <string name="a_regular_windows_iso_won_t_work">یک ISO ویندوز معمولی با Vendroid کار نخواهد کرد، مگر اینکه به طور خاص برای کار با Vendroid، Etcher یا dd آماده شده باشد.</string>
     <string name="connect_a_usb_drive">یک دستگاه USB وارد کنید</string>
@@ -56,8 +55,6 @@
     <string name="lay_your_device_flat_no_accel">پیش از ادامه، دستگاه خود را صاف روی یک میز بگذارید.</string>
     <string name="continue_">ادامه</string>
     <string name="lay_your_device_flat">دستگاه خود را صاف روی یک میز بگذارید و آن را لمس نکنید</string>
-    <string name="developed_by">توسعه یافته به‌دست %1$s و دیگر %2$s.\nکد خاستگاه در %3$s در دسترس است.\nبا پروانه GNU GPLv3.</string>
-    <string name="contributors">دست‌اندرکاران</string>
     <string name="verifying_image">در حال پذیرش تصویر</string>
     <string name="writing_image">در حال نوشتن تصویر</string>
     <string name="please_avoid_using_your_device">لطفا با دستگاه‌تان کار نکنید</string>
@@ -90,7 +87,6 @@
     <string name="the_usb_drive_stopped_responding">دستگاه‌ USB پاسخ نداد</string>
     <string name="the_usb_device_content_does_not_match_the_image">محتوای دستگاه USB با تصویر هم‌خوانی ندارد</string>
     <string name="service_timeout_message">گمان میرود که روند نوشتن گیر کرده است. لطفا دوباره تلاش کنید.</string>
-    <string name="view_github_issues">دیدن ایرادها در گیت‌هاب</string>
     <string name="please_report_fatal_issue">اگر می توانید، خواهشمندم این ایراد را در گیت‌هاب به همراه مراحل بازآفرینی این نادرستی گزارش دهید.</string>
     <string name="worker_null_device_error">کوششی برای نوشتن آغاز شد ولی شوربختانه برخی از داده‌ها در درازای راه از میان رفتند. خواهشمندم دوباره آزمایش کنید</string>
 </resources>
