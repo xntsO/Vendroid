@@ -313,12 +313,21 @@ def mounted_data_partition(path, writable=False):
     The loop device is read-only unless writable=True. Cleanup always
     attempts unmount and detach, including when the context body raises.
     """
-    _require(sys.platform.startswith("linux"), "Image mounting requires Linux")
-    with _open_image(path, writable) as (disk, size):
+    def ventoy_data_partition(disk, size):
         mbr = _read(disk, 0, SECTOR_SIZE)
         style = "gpt" if mbr[450] == 0xEE else "mbr"
-        snapshot = _inspect(disk, size, style)
-        data = snapshot["partitions"][0]
+        return _inspect(disk, size, style)["partitions"][0]
+
+    with _mounted_partition(path, ventoy_data_partition, writable) as root:
+        yield root
+
+
+@contextmanager
+def _mounted_partition(path, select_partition, writable):
+    """Check and mount the exFAT partition that select_partition(disk, size) validates."""
+    _require(sys.platform.startswith("linux"), "Image mounting requires Linux")
+    with _open_image(path, writable) as (disk, size):
+        data = select_partition(disk, size)
         with ExitStack() as cleanup:
             root = Path(tempfile.mkdtemp(prefix="vendroid-data-"))
             # Never recursively delete a directory that may still be mounted.
@@ -341,6 +350,151 @@ def mounted_data_partition(path, writable=False):
                             loop, str(root)], check=True)
             cleanup.callback(subprocess.run, ["sudo", "-n", "umount", str(root)], check=True)
             yield root
+
+
+_CLEARED_DATA_START = 2048
+_EDGE_WIPE_BYTES = 2 * 1024 * 1024
+
+
+def _require_zero(disk, offset, length, message):
+    """Check a byte range in bounded reads so a large span never becomes one read."""
+    position = offset
+    while position < offset + length:
+        chunk = min(1024 * 1024, offset + length - position)
+        _require(not any(_read(disk, position, chunk)), message)
+        position += chunk
+
+
+def _cleared_exfat_layout(disk, size):
+    """Validate the single exFAT partition that Clear Ventoy leaves behind."""
+    sectors = size // SECTOR_SIZE
+    _require(sectors > _CLEARED_DATA_START + 34, "Image is too small for a cleared drive")
+    mbr = _read(disk, 0, SECTOR_SIZE)
+    _require(mbr[510:512] == b"\x55\xaa", "MBR boot signature missing")
+    # Ventoy's boot.img and core.img must be gone, not only unreferenced.
+    _require(not any(mbr[:440]), "MBR boot code remains after clearing")
+    entries = _mbr_entries(mbr)
+    _require(len(entries) == 1 and entries[0]["index"] == 1,
+             "A cleared drive must have exactly one partition entry")
+    gpt = None
+    if entries[0]["type"] == 0xEE:
+        _require(entries[0]["active"] == 0 and entries[0]["start_lba"] == 1
+                 and entries[0]["sector_count"] == min(sectors - 1, 0xFFFFFFFF),
+                 "Invalid protective MBR")
+        primary, primary_table = _gpt_copy(disk, sectors, "primary")
+        backup, backup_table = _gpt_copy(disk, sectors, "backup")
+        _require(primary["disk_guid"] == backup["disk_guid"], "GPT disk GUIDs disagree")
+        _require(primary_table == backup_table, "GPT tables disagree")
+        partitions = _gpt_partitions(primary_table)
+        _require(len(partitions) == 1 and partitions[0]["index"] == 1,
+                 "A cleared GPT drive must have exactly one partition")
+        partition = partitions[0]
+        _require(partition["type_guid"] == _BASIC_DATA_GUID and partition["name"] != "VTOYEFI"
+                 and partition["attributes"] == 0,
+                 "Cleared GPT partition must be an ordinary basic data partition")
+        _require(partition["start_lba"] == _CLEARED_DATA_START
+                 and partition["end_lba"] == sectors - 34,
+                 "Cleared GPT partition must span the usable disk from 1 MiB")
+        gpt = {"primary": primary, "backup": backup}
+        style, gap_start = "gpt", 34
+    else:
+        partition = entries[0]
+        _require(partition["type"] == 0x07 and partition["active"] == 0,
+                 "Cleared MBR partition must be an inactive exFAT (0x07) partition")
+        _require(partition["start_lba"] == _CLEARED_DATA_START
+                 and partition["sector_count"] == sectors - _CLEARED_DATA_START,
+                 "Cleared MBR partition must span the disk from 1 MiB")
+        # A stale backup GPT would let tools rediscover the old Ventoy layout.
+        _require_zero(disk, (sectors - 33) * SECTOR_SIZE, 33 * SECTOR_SIZE,
+                      "Stale GPT data remains in the last 33 sectors")
+        style, gap_start = "mbr", 1
+    _require_zero(disk, gap_start * SECTOR_SIZE, (_CLEARED_DATA_START - gap_start) * SECTOR_SIZE,
+                  "Ventoy boot data remains before the data partition")
+    return {"style": style, "size_bytes": size, "sector_size": SECTOR_SIZE,
+            "total_sectors": sectors, "partition": partition,
+            "mbr_disk_signature": mbr[440:444].hex(), "gpt": gpt,
+            "exfat": _exfat(disk, partition)}
+
+
+def inspect_cleared_exfat(image_path) -> dict:
+    """Validate a detached image left by Clear Ventoy's exFAT mode, without mounting it.
+
+    Accepts MBR with one inactive 0x07 partition from LBA 2048 to the end, or a
+    protective MBR plus a GPT with one basic data partition from LBA 2048 to the
+    last usable LBA. Raises ValueError for any Ventoy remnant or other layout.
+    """
+    with _open_image(image_path) as (disk, size):
+        return _cleared_exfat_layout(disk, size)
+
+
+def verify_cleared_exfat(image_path, expected_label=None) -> dict:
+    """Prove that a detached cleared image holds one usable exFAT volume.
+
+    Checks the layout, runs fsck.exfat -n, writes files through a writable mount,
+    and then reads them back through a fresh read-only mount, which checks the
+    volume again. Uses the same sudo -n tools as mounted_data_partition.
+    """
+    snapshot = inspect_cleared_exfat(image_path)
+    if expected_label is not None:
+        _require(snapshot["exfat"]["label"] == expected_label,
+                 f"Cleared exFAT label {snapshot['exfat']['label']!r} != {expected_label!r}")
+
+    def cleared_partition(disk, size):
+        return _cleared_exfat_layout(disk, size)["partition"]
+
+    with _mounted_partition(image_path, cleared_partition, writable=True) as root:
+        hashes = create_preservation_files(root)
+    with _mounted_partition(image_path, cleared_partition, writable=False) as root:
+        verify_preservation_files(root, hashes)
+    snapshot["round_trip_files"] = sorted(hashes)
+    return snapshot
+
+
+def _probe_tool(command):
+    return subprocess.run(command, capture_output=True, text=True,
+                          env={**os.environ, "LC_ALL": "C"})
+
+
+def verify_cleared_unallocated(image_path, previous_snapshot=None) -> dict:
+    """Prove that a detached image left by Clear Ventoy's unallocated mode is blank.
+
+    The first and last 2 MiB must be zero, so no MBR signature and no GPT header
+    remains at LBA 1 or the last LBA. When previous_snapshot (an inspect_image
+    result taken before clearing) is given, the first and last MiB of the old
+    VTOYEFI partition must be zero too. sfdisk and blkid must then find no
+    partition table or filesystem. Requires Linux; no sudo is needed.
+    """
+    _require(sys.platform.startswith("linux"), "Partition probing requires Linux")
+    with _open_image(image_path) as (disk, size):
+        sectors = size // SECTOR_SIZE
+        mbr = _read(disk, 0, SECTOR_SIZE)
+        _require(mbr[510:512] != b"\x55\xaa", "MBR boot signature remains after clearing")
+        _require(_read(disk, SECTOR_SIZE, 8) != b"EFI PART", "Primary GPT header remains after clearing")
+        _require(_read(disk, (sectors - 1) * SECTOR_SIZE, 8) != b"EFI PART",
+                 "Backup GPT header remains after clearing")
+        edge = min(_EDGE_WIPE_BYTES, size)
+        _require_zero(disk, 0, edge, "The first 2 MiB are not blank")
+        _require_zero(disk, size - edge, edge, "The last 2 MiB are not blank")
+        if previous_snapshot is not None:
+            efi = previous_snapshot["partitions"][1]
+            _require(previous_snapshot["size_bytes"] == size, "previous_snapshot is for a different image size")
+            start = efi["start_lba"] * SECTOR_SIZE
+            length = efi["sector_count"] * SECTOR_SIZE
+            wipe = min(1024 * 1024, length)
+            _require_zero(disk, start, wipe, "The start of the old VTOYEFI partition is not blank")
+            _require_zero(disk, start + length - wipe, wipe, "The end of the old VTOYEFI partition is not blank")
+        # Probe this exact open file, independently of Vendroid's own scanner.
+        device = f"/proc/{os.getpid()}/fd/{disk.fileno()}"
+        sfdisk = _probe_tool(["sfdisk", "--dump", device])
+        _require(sfdisk.returncode != 0 and "does not contain a recognized partition table" in sfdisk.stderr,
+                 f"sfdisk found a partition table:\n{sfdisk.stdout}{sfdisk.stderr}")
+        # blkid exits 2 when low-level probing finds nothing.
+        blkid = _probe_tool(["blkid", "--probe", "--output", "export", device])
+        _require(blkid.returncode == 2 and not blkid.stdout.strip(),
+                 f"blkid found a signature (exit {blkid.returncode}):\n{blkid.stdout}{blkid.stderr}")
+    return {"size_bytes": size, "sector_size": SECTOR_SIZE, "total_sectors": sectors,
+            "blank_edge_bytes": edge, "checked_old_vtoyefi": previous_snapshot is not None,
+            "sfdisk": "no partition table", "blkid": "no signature"}
 
 
 def _preservation_path(root, relative):
