@@ -501,12 +501,12 @@ class WorkerService : LifecycleService() {
                         }
                     }
                     val refreshMediaIdentity: () -> Unit = {
-                        if (mVentoyOptions.expectedMediaIdentity != null) {
-                            runCatching { VentoyMediaIdentity.capture(rawBlockDevice, selectedLun) }
-                                .getOrNull()
-                                ?.let { updated ->
-                                    mVentoyOptions = mVentoyOptions.copy(expectedMediaIdentity = updated)
-                                }
+                        VentoyMediaIdentity.refresh(
+                            current = mVentoyOptions.expectedMediaIdentity,
+                            device = rawBlockDevice,
+                            lun = selectedLun,
+                        )?.let { updated ->
+                            mVentoyOptions = mVentoyOptions.copy(expectedMediaIdentity = updated)
                         }
                     }
 

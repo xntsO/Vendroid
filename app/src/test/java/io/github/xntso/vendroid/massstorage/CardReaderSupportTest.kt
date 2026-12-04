@@ -404,6 +404,37 @@ class CardReaderSupportTest {
         }
     }
 
+    @Test
+    fun `identity refresh propagates media-change and missing-media errors while tolerating transient IO errors`() {
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(4 * 1024 * 1024, 512))
+        val initial = VentoyMediaIdentity.capture(backing, lun = 0)
+
+        val mediaChangedDevice = object : RawBlockDevice by backing {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                throw MediaChangedException()
+            }
+        }
+        assertThrows<MediaChangedException> {
+            VentoyMediaIdentity.refresh(initial, mediaChangedDevice, lun = 0)
+        }
+
+        val noMediaDevice = object : RawBlockDevice by backing {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                throw NoMediaInsertedException()
+            }
+        }
+        assertThrows<NoMediaInsertedException> {
+            VentoyMediaIdentity.refresh(initial, noMediaDevice, lun = 0)
+        }
+
+        val transientIoDevice = object : RawBlockDevice by backing {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                throw IOException("Transient read error")
+            }
+        }
+        assertSame(initial, VentoyMediaIdentity.refresh(initial, transientIoDevice, lun = 0))
+    }
+
     private fun minimalInstallerPayload(): VentoyPayload {
         val boot = ByteArray(512).apply {
             this[510] = 0x55

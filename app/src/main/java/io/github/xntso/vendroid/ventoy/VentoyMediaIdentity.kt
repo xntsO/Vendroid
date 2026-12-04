@@ -104,6 +104,26 @@ data class VentoyMediaIdentity(
         internal fun sha256Hex(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }
+
+        /**
+         * Refreshes an existing [VentoyMediaIdentity] after a sampled-sector write. Transient I/O
+         * errors retain [current], whereas media-change, missing-media, and write-protect errors
+         * propagate immediately so the job aborts instead of consuming a card-swap signal.
+         */
+        fun refresh(
+            current: VentoyMediaIdentity?,
+            device: RawBlockDevice,
+            lun: Int,
+        ): VentoyMediaIdentity? {
+            if (current == null) return null
+            return try {
+                capture(device, lun)
+            } catch (_: IOException) {
+                current
+            } catch (_: UsbCommunicationException) {
+                current
+            }
+        }
     }
 }
 
