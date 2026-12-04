@@ -31,9 +31,9 @@ class VentoyInstaller(
     fun install(
         device: RawBlockDevice,
         options: VentoyInstallOptions = VentoyInstallOptions(),
-        onProgress: (VentoyInstallProgress) -> Unit = {},
         onMediaMutating: () -> Unit = {},
         onMediaMutated: () -> Unit = {},
+        onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyInstallPlan {
         require(options.secureBoot) {
             "Secure Boot is always enabled in this version."
@@ -89,8 +89,8 @@ class VentoyInstaller(
 
     fun upgrade(
         device: RawBlockDevice,
-        onProgress: (VentoyInstallProgress) -> Unit = {},
         onMediaMutated: () -> Unit = {},
+        onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyDiskInfo {
         onProgress(VentoyInstallProgress(VentoyInstallStage.ValidatingPayload))
         payload.validate()
