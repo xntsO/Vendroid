@@ -492,14 +492,14 @@ class WorkerService : LifecycleService() {
                         ventoyOptions = mVentoyOptions,
                     ).enqueueJobStatus(this@WorkerService)
 
-                    val markMediaMutating = {
+                    val markMediaMutating: () -> Unit = {
                         mVentoyOptions.expectedMediaIdentity?.let { identity ->
                             mVentoyOptions = mVentoyOptions.copy(
                                 expectedMediaIdentity = identity.copy(allowZeroedOnRetry = true),
                             )
                         }
                     }
-                    val refreshMediaIdentity = {
+                    val refreshMediaIdentity: () -> Unit = {
                         if (mVentoyOptions.expectedMediaIdentity != null) {
                             runCatching { VentoyMediaIdentity.capture(rawBlockDevice, selectedLun) }
                                 .getOrNull()

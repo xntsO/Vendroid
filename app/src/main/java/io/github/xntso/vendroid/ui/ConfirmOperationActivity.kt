@@ -551,6 +551,11 @@ class ConfirmOperationActivity : ActivityBase() {
                     if (availableLuns.isEmpty()) {
                         throw NoMediaInsertedException()
                     }
+                    // Publish discovered slots before reading the selected card so a bad card in
+                    // slot 0 never hides healthy cards in other slots.
+                    if (mViewModel.state.value.ventoyScanRequest == request) {
+                        mViewModel.setVentoyAvailableLuns(availableLuns)
+                    }
                     val chosenLun = request.preferredLun
                         ?.takeIf { openedDevice.blockDevices.containsKey(it) }
                         ?: availableLuns.first().lun

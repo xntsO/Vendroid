@@ -15,9 +15,20 @@ import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.WriteProtectedException
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
+import io.github.xntso.vendroid.ventoy.RawBlockDevice
+import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
+import io.github.xntso.vendroid.ventoy.VentoyInstaller
 import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
 import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
+import io.github.xntso.vendroid.ventoy.VentoyPayload
+import io.github.xntso.vendroid.ventoy.VentoyPayloadFile
+import io.github.xntso.vendroid.ventoy.VentoyPayloadManifest
+import org.tukaani.xz.LZMA2Options
+import org.tukaani.xz.XZOutputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import me.jahnen.libaums.core.driver.scsi.commands.sense.DataProtect
 import me.jahnen.libaums.core.driver.scsi.commands.sense.MediaNotInserted
@@ -272,6 +283,110 @@ class CardReaderSupportTest {
         assertEquals(VentoyDriveState.AwaitingPermission, viewModel.state.value.ventoyDriveState)
         assertNotEquals(previousGeneration, viewModel.state.value.ventoyScanGeneration)
         assertEquals(2, viewModel.state.value.ventoyScanRequest?.preferredLun)
+    }
+
+    @Test
+    fun `viewModel keeps discovered slots visible when scanning the first card fails`() {
+        val viewModel = ConfirmOperationActivityViewModel()
+        val device = UsbMassStorageDeviceDescriptor(previewUsbDevice = PreviewUsbDevice("Card Reader", "1234:5678"))
+        viewModel.init(VENTOY_INSTALL_URI, device, Intents.OPERATION_VENTOY_INSTALL)
+        viewModel.setPermission(true)
+
+        val requestBefore = viewModel.state.value.ventoyScanRequest
+        val luns = listOf(
+            VentoyLogicalUnit(lun = 0, sizeBytes = 16L * 1024 * 1024 * 1024, blockSize = 512),
+            VentoyLogicalUnit(lun = 1, sizeBytes = 32L * 1024 * 1024 * 1024, blockSize = 512),
+        )
+        viewModel.setVentoyScanning()
+        viewModel.setVentoyAvailableLuns(luns)
+        // Publishing discovered slots must not alter the active scan request mid-flight.
+        assertEquals(requestBefore, viewModel.state.value.ventoyScanRequest)
+
+        viewModel.setVentoyScanError("I/O error on slot 1")
+        assertEquals(VentoyDriveState.ScanFailed, viewModel.state.value.ventoyDriveState)
+        assertEquals(luns, viewModel.state.value.availableLuns)
+
+        // Switching to the healthy second slot starts a new scan for LUN 1.
+        viewModel.selectVentoyLun(1)
+        assertEquals(1, viewModel.state.value.selectedLun)
+        assertEquals(VentoyDriveState.AwaitingPermission, viewModel.state.value.ventoyDriveState)
+        assertEquals(1, viewModel.state.value.ventoyScanRequest?.preferredLun)
+    }
+
+    @Test
+    fun `MBR install refreshes retry identity after core image LBA 1 write while blocking swapped cards`() {
+        val diskBytes = 40L * 1024 * 1024
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(diskBytes, 512))
+        backing.write(0, ByteArray(512) { 0x33 })
+        var expectedIdentity = VentoyMediaIdentity.capture(backing, lun = 0)
+
+        // Fail during core.img AFTER sector 1 (offset 512) has been written.
+        val failingDevice = object : RawBlockDevice by backing {
+            override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+                if (offset >= 1024L && offset < 2048L * 512L) {
+                    throw IOException("Simulated disconnect mid-core.img")
+                }
+                backing.write(offset, source, sourceOffset, length)
+            }
+        }
+        val payload = minimalInstallerPayload()
+        val installer = VentoyInstaller(
+            payload = payload,
+            onMediaMutating = { expectedIdentity = expectedIdentity.copy(allowZeroedOnRetry = true) },
+            onMediaMutated = { expectedIdentity = VentoyMediaIdentity.capture(backing, lun = 0) },
+        )
+
+        assertThrows<IOException> {
+            installer.install(
+                device = failingDevice,
+                options = VentoyInstallOptions(forceInstall = true, partitionStyle = VentoyPartitionStyle.Mbr),
+            )
+        }
+
+        // Reconnecting the exact same drive after the mid-core.img failure must still match.
+        expectedIdentity.verifyMatches(backing, lun = 0)
+
+        // A different card inserted into the same slot must still be rejected.
+        val swappedCard = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(diskBytes, 512))
+        swappedCard.write(0, ByteArray(512) { 0x77 })
+        assertThrows<MediaChangedException> {
+            expectedIdentity.verifyMatches(swappedCard, lun = 0)
+        }
+    }
+
+    private fun minimalInstallerPayload(): VentoyPayload {
+        val boot = ByteArray(512).apply {
+            this[510] = 0x55
+            this[511] = 0xAA.toByte()
+        }
+        val coreRaw = ByteArray(2047 * 512) { ((it * 5 + 3) and 0xff).toByte() }
+        val diskRaw = ByteArray(32 * 1024 * 1024)
+        val coreXz = ByteArrayOutputStream().apply {
+            XZOutputStream(this, LZMA2Options(1)).use { it.write(coreRaw) }
+        }.toByteArray()
+        val diskXz = ByteArrayOutputStream().apply {
+            XZOutputStream(this, LZMA2Options(1)).use { it.write(diskRaw) }
+        }.toByteArray()
+        val versionBytes = "1.1.18\n".encodeToByteArray()
+        val files = mapOf(
+            "boot/boot.img" to boot,
+            "boot/core.img.xz" to coreXz,
+            "ventoy/ventoy.disk.img.xz" to diskXz,
+            "ventoy/version" to versionBytes,
+        )
+        val manifest = VentoyPayloadManifest(
+            version = "1.1.18",
+            files = files.mapValues { (path, data) ->
+                VentoyPayloadFile(
+                    path = path,
+                    size = data.size.toLong(),
+                    sha256 = MessageDigest.getInstance("SHA-256")
+                        .digest(data)
+                        .joinToString("") { "%02x".format(it) },
+                )
+            },
+        )
+        return VentoyPayload(manifest) { path -> ByteArrayInputStream(files.getValue(path)) }
     }
 
     @Test

@@ -289,6 +289,10 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         _state.update { it.copy(ventoyDriveState = VentoyDriveState.Scanning, scanError = null) }
     }
 
+    fun setVentoyAvailableLuns(availableLuns: List<VentoyLogicalUnit>) {
+        _state.update { it.copy(availableLuns = availableLuns) }
+    }
+
     fun setVentoyScanResult(
         diskInfo: VentoyDiskInfo?,
         hasAnyPartition: Boolean,
