@@ -469,10 +469,11 @@ def test_ventoy_lifecycle_and_firmware(
 
 
 @pytest.mark.qemu
+# Skip before fixture setup so UHCI jobs neither start a driver nor attach the 3 TiB image.
+@pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
+                    reason="Large-capacity case runs once per channel on xHCI")
 @pytest.mark.parametrize("validation_drive", [LARGE_DRIVE_BYTES], indirect=True)
 def test_large_sparse_drive_policy(driver, validation_drive):
-    if os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0":
-        pytest.skip("Large-capacity case runs once per channel on xHCI")
     drive = validation_drive
     profile = configured_profile()
     identity = {**validation_identity(driver, profile), "usb_bus": drive.bus,
