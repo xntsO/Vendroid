@@ -130,7 +130,7 @@ def packaged_files(lock, vendor_directory=VENDOR_DIRECTORY):
     return files
 
 
-def inspect_ventoy_tree(path, version, commit, busybox):
+def inspect_ventoy_tree(path, version, commit, busybox, *, require_other_tools=True):
     """Return the License folder digests of a Ventoy source archive made from one exact commit.
 
     The BusyBox binaries inside must be the ones whose upstream versions were identified, so the
@@ -166,8 +166,9 @@ def inspect_ventoy_tree(path, version, commit, busybox):
                 f"{relative} changed; identify its BusyBox version again before updating the lock")
     unknown = sorted(relative for relative in found if relative not in binaries and relative not in other)
     require(not unknown, f"Unidentified files beside BusyBox: {', '.join(unknown[:5])}")
-    missing = sorted(other - found.keys())
-    require(not missing, f"Listed tools are no longer in the Ventoy tree: {', '.join(missing[:5])}")
+    if require_other_tools:
+        missing = sorted(other - found.keys())
+        require(not missing, f"Listed tools are no longer in the Ventoy tree: {', '.join(missing[:5])}")
     return licenses
 
 

@@ -18,7 +18,7 @@ from prepare_sources import (
 )
 from ventoy_lock import (
     ASSET_ROOT, REQUIRED_LICENSES, ROOT, VENDOR_DIRECTORY, LicenseCheckError, check_notices, check_pins,
-    commit_url, load_lock, packaged_files, tag_url, validate_lock,
+    commit_url, inspect_ventoy_tree, load_lock, packaged_files, tag_url, validate_lock,
 )
 from verify_apk import NOTICE_ROOT, inspect_artifact, notice_files
 
@@ -384,6 +384,11 @@ class SourceFixtures(unittest.TestCase):
         (root / "removed.tar.gz").write_bytes(removed)
         with self.assertRaisesRegex(LicenseCheckError, "no longer in the Ventoy tree"):
             verify_ventoy_tree(root / "removed.tar.gz", lock)
+        self.assertEqual(inspect_ventoy_tree(root / "removed.tar.gz", VERSION, COMMIT, lock["busybox"],
+                                             require_other_tools=False), lock["license_files"])
+        with self.assertRaisesRegex(LicenseCheckError, "Unidentified files beside BusyBox"):
+            inspect_ventoy_tree(root / "added.tar.gz", VERSION, COMMIT, lock["busybox"],
+                                require_other_tools=False)
 
     def test_output_directory_must_start_empty(self):
         root = Path(tempfile.mkdtemp(dir=self.directory.name))
