@@ -423,7 +423,7 @@ jobs:
             /etc/apt/apt-mirrors.txt
           sudo apt-get update -o Acquire::Retries=3
           sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf exfatprogs exfat-fuse ffmpeg mtools xz-utils
+            qemu-system-x86 qemu-utils ovmf exfatprogs exfat-fuse fdisk ffmpeg mtools xz-utils
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
