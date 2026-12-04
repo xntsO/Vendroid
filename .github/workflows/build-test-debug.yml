@@ -166,8 +166,9 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 30 || 5 }}
 
-  verify:
-    name: Build, unit tests, and lint
+  # The QEMU matrix waits only for these APKs; unit tests, lint, and the debug build run beside it.
+  build-apks:
+    name: Build optimized, beta, and GPT candidate APKs
     if: ${{ !inputs.export_play_signing_key }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -210,6 +211,8 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      # A pinned, checked rebuild of about 20 seconds. Each Android job repeats it instead of
+      # waiting for an artifact handoff, and verifies the native libraries in the APKs it packages.
       - name: Rebuild USB libraries for 16 KB pages
         run: |
           python3 scripts/native/install_sdk.py 'ndk;28.2.13676358' 'cmake;3.22.1'
@@ -222,24 +225,21 @@ jobs:
             --output ".vendroid-cache/ventoy-${VENTOY_VERSION}-linux.tar.gz" \
             "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
 
-      - name: Unit tests
-        run: ./gradlew verifyDependencyLicenses testFossDebugUnitTest
-
-      - name: Build and lint
-        run: ./gradlew assembleFossDebug assembleFossOptimized assembleFossPreview assembleFossGptCandidate lint
+      - name: Build test APKs
+        run: ./gradlew assembleFossOptimized assembleFossPreview assembleFossGptCandidate
 
       - name: Verify packaged native libraries
         run: |
           mkdir -p app/build/reports/native
           cp .vendroid-cache/native-16kb/provenance.json app/build/reports/native/provenance.json
-          for variant in debug optimized preview gptCandidate; do
+          for variant in optimized preview gptCandidate; do
             python3 scripts/native/verify.py "app/build/outputs/apk/foss/$variant/app-foss-$variant.apk" \
               --output "app/build/reports/native/$variant.json"
           done
 
       - name: Verify packaged Ventoy licenses
         run: |
-          for variant in debug optimized preview gptCandidate; do
+          for variant in optimized preview gptCandidate; do
             python3 scripts/licenses/verify_apk.py "app/build/outputs/apk/foss/$variant/app-foss-$variant.apk" \
               --output "app/build/reports/licenses/$variant.json"
           done
@@ -266,6 +266,73 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Upload APK verification reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: android-apk-verification-reports
+          path: app/build/reports/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  unit-tests-and-lint:
+    name: Unit tests, lint, and debug build
+    if: ${{ !inputs.export_play_signing_key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      JAVA_TOOL_OPTIONS: -Xmx4g
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: wrapper
+          add-job-summary: on-failure
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Rebuild USB libraries for 16 KB pages
+        run: |
+          python3 scripts/native/install_sdk.py 'ndk;28.2.13676358' 'cmake;3.22.1'
+          python3 scripts/native/prepare.py --sdk-root "$ANDROID_HOME"
+
+      - name: Download Ventoy payload
+        run: |
+          mkdir -p .vendroid-cache
+          curl --fail --location --retry 3 \
+            --output ".vendroid-cache/ventoy-${VENTOY_VERSION}-linux.tar.gz" \
+            "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+
+      - name: Unit tests
+        run: ./gradlew verifyDependencyLicenses testFossDebugUnitTest
+
+      - name: Build debug APK and lint
+        run: ./gradlew assembleFossDebug lint
+
+      - name: Verify packaged native libraries
+        run: |
+          mkdir -p app/build/reports/native
+          cp .vendroid-cache/native-16kb/provenance.json app/build/reports/native/provenance.json
+          python3 scripts/native/verify.py app/build/outputs/apk/foss/debug/app-foss-debug.apk \
+            --output app/build/reports/native/debug.json
+
+      - name: Verify packaged Ventoy licenses
+        run: |
+          python3 scripts/licenses/verify_apk.py app/build/outputs/apk/foss/debug/app-foss-debug.apk \
+            --output app/build/reports/licenses/debug.json
+
       - name: Upload verification reports
         if: always()
         uses: actions/upload-artifact@v5
@@ -279,12 +346,13 @@ jobs:
 
   qemu-tests:
     name: Appium tests in QEMU (${{ matrix.channel }}, ${{ matrix.controller }})
-    needs: [verify, validation-tools]
+    needs: [build-apks, validation-tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # One wave for all six channel/controller cases.
+      max-parallel: 6
       matrix:
         controller: [uhci, xhci]
         channel: [stable, preview, gpt-candidate]
@@ -312,8 +380,8 @@ jobs:
       VENDROID_APP_NAME: ${{ matrix.app_name }}
       VENDROID_PACKAGE_NAME: ${{ matrix.package }}
       VENDROID_PARTITION_STYLE: ${{ matrix.partition_style }}
-      VENDROID_VERSION: ${{ needs.verify.outputs.version }}
-      VENDROID_EXPECTED_VERSION: ${{ needs.verify.outputs.version }}${{ matrix.version_suffix }}
+      VENDROID_VERSION: ${{ needs.build-apks.outputs.version }}
+      VENDROID_EXPECTED_VERSION: ${{ needs.build-apks.outputs.version }}${{ matrix.version_suffix }}
       VENDROID_TEST_USB_BUS: ${{ matrix.controller }}.0
       VENDROID_EVIDENCE_DIR: ${{ github.workspace }}/vm-outputs/validation
       VENDROID_BOOT_PROBE_ISO: ${{ github.workspace }}/vm-outputs/boot-probe.iso
@@ -453,7 +521,9 @@ jobs:
             adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee ../vm-outputs/package.txt
             grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" ../vm-outputs/package.txt
             adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
-            uv run pytest -sv --ignore=tests/test_store_screenshots.py --tb=native --junit-xml=../vm-outputs/junit.xml
+            # validation-tools runs the host-only suites; the VM runs only the Appium suites.
+            uv run pytest -sv tests/test_languages.py tests/test_qemu.py tests/test_vendroid_smoke.py \
+              --tb=native --junit-xml=../vm-outputs/junit.xml
             uv run pytest -sv tests/test_store_screenshots.py --tb=native --junit-xml=../vm-outputs/store-screenshots-junit.xml
 
       - name: Upload QEMU validation evidence
@@ -474,10 +544,10 @@ jobs:
   validation-summary:
     name: Validate collected evidence
     if: ${{ always() && !inputs.export_play_signing_key }}
-    needs: [verify, validation-tools, third-party-source, qemu-tests]
+    needs: [build-apks, unit-tests-and-lint, validation-tools, third-party-source, qemu-tests]
     runs-on: ubuntu-24.04
     env:
-      VENDROID_VERSION: ${{ needs.verify.outputs.version }}
+      VENDROID_VERSION: ${{ needs.build-apks.outputs.version }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -488,26 +558,27 @@ jobs:
         run: python3 appium-tests/scripts/summarize-validation.py validation-evidence
       - name: Require successful build and test jobs
         env:
-          BUILD_RESULT: ${{ needs.verify.result }}
+          BUILD_RESULT: ${{ needs.build-apks.result }}
+          CHECKS_RESULT: ${{ needs.unit-tests-and-lint.result }}
           TEST_RESULT: ${{ needs.qemu-tests.result }}
           TOOLS_RESULT: ${{ needs.validation-tools.result }}
           SOURCE_RESULT: ${{ needs.third-party-source.result }}
         run: |
           test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$TOOLS_RESULT" = success
-          test "$SOURCE_RESULT" = success
+          test "$CHECKS_RESULT" = success && test "$SOURCE_RESULT" = success
 
   signed-apk:
     name: Signed Vendroid APK
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.event_name == 'workflow_dispatch' && (inputs.signed_candidate || inputs.signed_play_bundle))
-    needs: [validation-summary, verify]
+    needs: [validation-summary, build-apks, unit-tests-and-lint]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: write
     env:
       JAVA_TOOL_OPTIONS: -Xmx4g
-      VENDROID_VERSION: ${{ needs.verify.outputs.version }}
-      VENDROID_VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+      VENDROID_VERSION: ${{ needs.build-apks.outputs.version }}
+      VENDROID_VERSION_CODE: ${{ needs.build-apks.outputs.version_code }}
       IS_SIGNED_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_candidate }}
       IS_PLAY_BUNDLE: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_play_bundle }}
       VENDROID_KEYSTORE_BASE64: ${{ secrets.VENDROID_KEYSTORE_BASE64 }}
