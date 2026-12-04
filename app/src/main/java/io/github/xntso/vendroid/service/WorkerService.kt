@@ -37,7 +37,9 @@ import io.github.xntso.vendroid.utils.ProgressStallDetector
 import io.github.xntso.vendroid.utils.TimeoutExpiredException
 import io.github.xntso.vendroid.utils.broadcastReceiver
 import io.github.xntso.vendroid.utils.exception.InitException
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.MissingDeviceException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.NotEnoughSpaceException
 import io.github.xntso.vendroid.utils.exception.OpenFileException
 import io.github.xntso.vendroid.utils.exception.UnknownException
@@ -420,12 +422,18 @@ class WorkerService : LifecycleService() {
             val coroScope = CoroutineScope(Dispatchers.IO)
 
             try {
+                val selectedLun: Int
                 try {
                     Telemetry.debug("Building USB mass storage device", "worker")
                     massStorageDev = mDestDevice.buildDevice(this@WorkerService).apply {
                         init()
                     }
-                    blockDev = massStorageDev.blockDevices[0]!!
+                    val (resolvedLun, resolvedDriver) = selectBlockDeviceForJob(
+                        massStorageDev.blockDevices,
+                        mVentoyOptions,
+                    )
+                    selectedLun = resolvedLun
+                    blockDev = resolvedDriver
                 } catch (e: Exception) {
                     // Breadcrumb only: the wrapped exception below is captured (and
                     // classified/downgraded) at the outer handler — avoid duplicate events.
@@ -458,6 +466,7 @@ class WorkerService : LifecycleService() {
                         blockDev,
                         maxTransferBytes = mVentoyOptions.usbTransferLimitBytes(),
                     )
+                    mVentoyOptions.expectedMediaIdentity?.verifyMatches(rawBlockDevice, selectedLun)
                     imageSize = rawBlockDevice.sizeBytes
 
                     getProgressUpdateIntent(
@@ -775,6 +784,22 @@ class WorkerService : LifecycleService() {
             }
         }
     }
+}
+
+internal fun selectBlockDeviceForJob(
+    blockDevices: Map<Int, BlockDeviceDriver>,
+    options: VentoyJobOptions,
+): Pair<Int, BlockDeviceDriver> {
+    if (blockDevices.isEmpty()) {
+        throw NoMediaInsertedException()
+    }
+    val driver = blockDevices[options.targetLun]
+        ?: if (options.expectedMediaIdentity != null) {
+            throw MediaChangedException()
+        } else {
+            throw NoMediaInsertedException()
+        }
+    return options.targetLun to driver
 }
 
 object WorkerServiceFlowImpl {

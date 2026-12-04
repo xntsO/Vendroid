@@ -11,6 +11,7 @@ import io.github.xntso.vendroid.utils.ktexts.safeParcelableExtra
 import io.github.xntso.vendroid.ventoy.SMALL_USB_TRANSFER_BYTES
 import io.github.xntso.vendroid.ventoy.VentoyClusterSize
 import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
@@ -46,6 +47,10 @@ data class VentoyJobOptions(
     val onlinePayloadVersion: String? = null,
     /** Limits each USB command to the size Linux uses, for drives that fail on larger ones. */
     val smallUsbTransfers: Boolean = false,
+    /** Selected logical unit on a multi-slot USB card reader (defaults to LUN 0). */
+    val targetLun: Int = 0,
+    /** Snapshot of the scanned medium verified before the worker writes to the selected LUN. */
+    val expectedMediaIdentity: VentoyMediaIdentity? = null,
 ) : Parcelable {
     fun usbTransferLimitBytes(): Int? = if (smallUsbTransfers) SMALL_USB_TRANSFER_BYTES else null
 

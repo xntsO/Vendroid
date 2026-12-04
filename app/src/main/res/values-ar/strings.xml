@@ -169,4 +169,10 @@
     <string name="help_and_contact">المساعدة والتواصل</string>
     <string name="ventoy_mirror_name">خادم تحديثات Vendroid</string>
     <string name="ventoy_mirror_disclosure">تستخدم التنزيلات الاختيارية خادم تحديثات Vendroid. تتلقى الخدمة عنوان IP ومعلومات الطلب. راجع عن المشروع ← سياسة الخصوصية.</string>
+    <string name="storage_write_protected">وحدة التخزين أو بطاقة SD هذه محمية من الكتابة. تحقق من مفتاح القفل وحاول مرة أخرى.</string>
+    <string name="storage_media_changed">تغيرت بطاقة التخزين أو وحدة USB قبل اكتمال الكتابة. أعد فحص الوحدة وأكّد العملية مرة أخرى.</string>
+    <string name="no_media_inserted">لا توجد بطاقة تخزين مُدرجة في قارئ USB هذا. أدخل بطاقة وحاول مرة أخرى.</string>
+    <string name="card_reader_slot_title">فتحة قارئ البطاقات</string>
+    <string name="card_reader_slot_label">الفتحة %1$d · %2$s</string>
+    <string name="card_reader_single_slot_label">الفتحة %1$d (LUN %2$d) · %3$s</string>
 </resources>

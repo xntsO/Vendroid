@@ -114,6 +114,8 @@ import io.github.xntso.vendroid.ui.composables.MainView
 import io.github.xntso.vendroid.ui.composables.ScreenSizeLayoutSelector
 import io.github.xntso.vendroid.ui.composables.appiumTag
 import io.github.xntso.vendroid.utils.broadcastReceiver
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
+import io.github.xntso.vendroid.utils.exception.base.VendroidException
 import io.github.xntso.vendroid.utils.ktexts.formatID
 import io.github.xntso.vendroid.utils.ktexts.getFileName
 import io.github.xntso.vendroid.utils.ktexts.getFileSize
@@ -127,6 +129,8 @@ import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyDiskLayout
 import io.github.xntso.vendroid.ventoy.VentoyDiskScanner
 import io.github.xntso.vendroid.ventoy.VentoyClusterSize
+import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPayload
 import io.github.xntso.vendroid.ventoy.VentoyOnlineUpdater
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
@@ -460,6 +464,10 @@ class ConfirmOperationActivity : ActivityBase() {
             supportsGpt = BuildConfig.GPT_ENABLED,
             supportsLargeDrives = BuildConfig.IS_PREVIEW,
             onError = { Log.e(TAG, "Failed to inspect Ventoy drive", it) },
+            formatError = { error ->
+                if (error is VendroidException) error.getUiMessage(this@ConfirmOperationActivity)
+                else error.message
+            },
         ) {
             withContext(Dispatchers.IO) {
                 var massStorageDevice: io.github.xntso.vendroid.massstorage.VendroidUsbMassStorageDevice? = null
@@ -467,18 +475,107 @@ class ConfirmOperationActivity : ActivityBase() {
                     val openedDevice = request.device.buildDevice(this@ConfirmOperationActivity)
                     massStorageDevice = openedDevice
                     openedDevice.init()
-                    val blockDevice = openedDevice.blockDevices[0]
-                        ?: error("The USB drive does not expose a usable block device.")
+                    val availableLuns = openedDevice.blockDevices.entries
+                        .sortedBy { it.key }
+                        .map { (lun, driver) ->
+                            VentoyLogicalUnit(
+                                lun = lun,
+                                sizeBytes = driver.blocks * driver.blockSize.toLong(),
+                                blockSize = driver.blockSize,
+                            )
+                        }
+                    if (availableLuns.isEmpty()) {
+                        throw NoMediaInsertedException()
+                    }
+                    val chosenLun = request.preferredLun
+                        ?.takeIf { openedDevice.blockDevices.containsKey(it) }
+                        ?: availableLuns.first().lun
+                    val blockDevice = openedDevice.blockDevices.getValue(chosenLun)
                     val rawDevice = BlockDeviceRawBlockDevice(blockDevice)
                     val scanner = VentoyDiskScanner()
+                    val identity = VentoyMediaIdentity.capture(rawDevice, chosenLun)
                     VentoyDriveScanResult(
                         diskInfo = scanner.scan(rawDevice),
                         hasAnyPartition = scanner.hasAnyPartition(rawDevice),
                         diskSizeBytes = rawDevice.sizeBytes,
                         bundledVersion = VentoyPayload.fromAssets(assets).version,
+                        selectedLun = chosenLun,
+                        availableLuns = availableLuns,
+                        mediaIdentity = identity,
                     )
                 } finally {
                     runCatching { massStorageDevice?.close() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VentoyLogicalUnitSelector(
+    availableLuns: List<VentoyLogicalUnit>,
+    selectedLun: Int?,
+    onSelectLun: (Int) -> Unit,
+) {
+    if (availableLuns.isEmpty()) return
+    if (availableLuns.size == 1) {
+        val slot = availableLuns.first()
+        if (slot.lun > 0) {
+            Text(
+                modifier = Modifier.appiumTag("ventoySelectedLunLabel"),
+                text = stringResource(
+                    R.string.card_reader_single_slot_label,
+                    slot.lun + 1,
+                    slot.lun,
+                    slot.sizeBytes.toHRSize(),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        return
+    }
+    var expanded by remember { mutableStateOf(false) }
+    val activeSlot = availableLuns.firstOrNull { it.lun == selectedLun } ?: availableLuns.first()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = stringResource(R.string.card_reader_slot_title),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Box {
+            OutlinedButton(
+                modifier = Modifier.appiumTag("ventoyLunSelectorButton"),
+                onClick = { expanded = true },
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.card_reader_slot_label,
+                        activeSlot.lun + 1,
+                        activeSlot.sizeBytes.toHRSize(),
+                    ),
+                )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                availableLuns.forEach { slot ->
+                    DropdownMenuItem(
+                        modifier = Modifier.appiumTag("ventoyLunOption_${slot.lun}"),
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.card_reader_slot_label,
+                                    slot.lun + 1,
+                                    slot.sizeBytes.toHRSize(),
+                                ),
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelectLun(slot.lun)
+                        },
+                    )
                 }
             }
         }
@@ -828,6 +925,11 @@ fun ConfirmationView(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        VentoyLogicalUnitSelector(
+                            availableLuns = uiState.availableLuns,
+                            selectedLun = uiState.selectedLun,
+                            onSelectLun = { viewModel.selectVentoyLun(it) },
+                        )
                         Button(
                             modifier = Modifier.appiumTag("grantUsbPermissionButton"),
                             onClick = askUsbPermission,

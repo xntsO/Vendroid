@@ -46,6 +46,7 @@ import kotlinx.parcelize.Parcelize
 import me.jahnen.libaums.core.UsbMassStorageDevice
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import me.jahnen.libaums.core.driver.scsi.commands.sense.MediaNotInserted
+import me.jahnen.libaums.core.driver.scsi.commands.sense.NotReady
 import me.jahnen.libaums.core.usb.UsbCommunication
 import me.jahnen.libaums.core.usb.UsbCommunicationFactory
 import me.jahnen.libaums.libusbcommunication.LibusbCommunicationCreator
@@ -218,26 +219,12 @@ internal constructor(
             throw InitException("Initialization failed", cause)
         }
 
-        val maxLun = ByteArray(1)
-        usbCommunication.controlTransfer(161, 254, 0, usbInterface.id, maxLun, 1)
+        val maxLun = queryMaxLun(usbCommunication, usbInterface.id)
+        Log.d(TAG, "Max LUN $maxLun")
 
-        Log.d(TAG, "Max LUN " + maxLun[0].toInt())
-
-        val mutableBlockDevices = mutableMapOf<Int, BlockDeviceDriver>()
-
-        for (lun in 0..maxLun[0]) {
-            val blockDevice =
-                VendroidScsiBlockDevice(usbCommunication, lun = lun.toByte())
-            try {
-                blockDevice.init()
-                mutableBlockDevices[lun] = blockDevice
-            } catch (e: MediaNotInserted) {
-                // This LUN does not have media inserted. Ignore it.
-                continue
-            }
+        blockDevices = initializeMassStorageLuns(maxLun) { lun ->
+            VendroidScsiBlockDevice(usbCommunication, lun = lun.toByte())
         }
-
-        blockDevices = mutableBlockDevices.toMap()
     }
 
     fun close() {
@@ -326,6 +313,63 @@ internal constructor(
                 .toTypedArray()
         }
     }
+}
+
+private const val MAX_BOT_LUN = 15
+
+/**
+ * Parses the USB MSC Bulk-Only Transport Get Max LUN response (BOT 1.0 §3.2).
+ * Single-LUN devices may STALL the request; non-conforming values above 15 fall back to LUN 0
+ * so we never send CBWs to non-existent LUNs.
+ */
+internal fun parseMaxLun(transferredBytes: Int, responseByte: Byte): Int {
+    if (transferredBytes < 1) return 0
+    val unsigned = responseByte.toInt() and 0xFF
+    return if (unsigned > MAX_BOT_LUN) 0 else unsigned
+}
+
+internal fun queryMaxLun(usbCommunication: UsbCommunication, interfaceId: Int): Int {
+    val maxLun = ByteArray(1)
+    val transferred = try {
+        usbCommunication.controlTransfer(161, 254, 0, interfaceId, maxLun, 1)
+    } catch (_: IOException) {
+        return 0
+    }
+    return parseMaxLun(transferred, maxLun[0])
+}
+
+internal fun initializeMassStorageLuns(
+    maxLun: Int,
+    createDriver: (lun: Int) -> BlockDeviceDriver,
+): Map<Int, BlockDeviceDriver> {
+    val devices = linkedMapOf<Int, BlockDeviceDriver>()
+    for (lun in 0..maxLun.coerceIn(0, MAX_BOT_LUN)) {
+        val blockDevice = createDriver(lun)
+        try {
+            blockDevice.init()
+            devices[lun] = blockDevice
+        } catch (error: Exception) {
+            if (isSkippableLunError(error)) {
+                continue
+            }
+            throw error
+        }
+    }
+    return devices.toMap()
+}
+
+private fun isSkippableLunError(error: Throwable): Boolean {
+    var current: Throwable? = error
+    while (current != null) {
+        if (current is MediaNotInserted ||
+            current is NotReady ||
+            current is UnsupportedLunDeviceException
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
 }
 
 private var libusbSetup = false
