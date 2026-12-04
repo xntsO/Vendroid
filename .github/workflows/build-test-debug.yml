@@ -428,6 +428,17 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
+      - name: Install pinned Secure Boot variable tool
+        run: |
+          # virt-fw-vars writes the Ventoy MOK into a copy of Ubuntu's Microsoft-key OVMF variables.
+          uv tool install --python 3.12 'virt-firmware==26.10'
+          tool="$(uv tool dir --bin)/virt-fw-vars"
+          "$tool" --help | grep -q -- '--add-mok'
+          echo "VENDROID_VIRT_FW_VARS=$tool" >> "$GITHUB_ENV"
+          ls -l /usr/share/OVMF/OVMF_CODE_4M.secboot.fd /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+          "$tool" --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd --print
+
       - name: Fetch pinned version fixtures
         run: |
           mkdir -p vm-outputs/validation .vendroid-cache

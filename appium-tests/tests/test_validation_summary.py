@@ -89,10 +89,40 @@ class ValidationSummaryTest(unittest.TestCase):
                                         "blkid": "no signature"},
                         "unallocated_rescan": "ready-to-install",
                     })
+                    run = evidence / summary.SECURE_BOOT_DIRECTORY / "secureboot-fixture"
+                    for role, text in (("positive", f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
+                                       ("negative", "\x1b[0mVerification failed: (0x1A) Security Violation\r\n")):
+                        (run / role).mkdir(parents=True)
+                        (run / role / "serial.log").write_text(text, encoding="utf-8")
+                    boot = {"passed": True, "expected_secure_boot": True, "vtoyefi": {"state": "enabled"}, "checks": {
+                        "positive": {"passed": True, "marker_seen": True, "firmware_seen": True,
+                                     "secure_boot_enforced": True, "mok_enrolled": True},
+                        "negative": {"passed": True, "marker_seen": False, "booted": False, "timed_out": False,
+                                     "secure_boot_enforced": True, "mok_enrolled": False,
+                                     "rejections": ["Verification failed", "Security Violation"]},
+                    }}
+                    self.write(run / "report.json", boot)
+                    self.write(evidence / summary.SECURE_BOOT_REPORT, {
+                        **identity, "layout": profile.layout, "expected_secure_boot": True,
+                        "vtoyefi": {"state": "enabled", "enabled": True}, "boot": boot,
+                    })
 
     @staticmethod
     def write(path, value):
         path.write_text(json.dumps(value), encoding="utf-8")
+
+    def secure_boot_reports(self, channel="gpt-candidate"):
+        """The secure-boot.json path and the run's report.json path, which must stay identical."""
+        path = self.path(summary.SECURE_BOOT_REPORT, channel=channel)
+        return path, path.parent / summary.SECURE_BOOT_DIRECTORY / "secureboot-fixture" / "report.json"
+
+    def change_secure_boot(self, change, channel="gpt-candidate"):
+        """Apply change to the report and, unless it edits only the wrapper, to report.json as well."""
+        path, run_report = self.secure_boot_reports(channel)
+        report = json.loads(path.read_text(encoding="utf-8"))
+        change(report)
+        self.write(path, report)
+        self.write(run_report, report["boot"])
 
     def path(self, name, channel="gpt-candidate", controller="xhci"):
         return self.root / f"qemu-diagnostics-{channel}-{controller}" / "validation" / name
@@ -104,8 +134,8 @@ class ValidationSummaryTest(unittest.TestCase):
         text, passed = self.result()
         self.assertTrue(passed)
         self.assertIn("| gpt-candidate | GPT | xhci | Pass | Pass: blocked without writes | "
-                      "Pass: exFAT and unallocated |", text)
-        self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled |", text)
+                      "Pass: exFAT and unallocated | Pass: MOK boots, no MOK refused |\n", text)
+        self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | Not scheduled |\n", text)
 
     def test_missing_candidate_lifecycle_blocks_validation(self):
         self.path("lifecycle.json").unlink()
@@ -234,8 +264,98 @@ class ValidationSummaryTest(unittest.TestCase):
                 path.unlink()
                 text, passed = self.result()
                 self.assertFalse(passed)
-                self.assertIn("Missing or incomplete |\n", text)
+                self.assertIn("| Missing or incomplete | Pass: MOK boots, no MOK refused |\n", text)
                 path.write_bytes(original)
+        self.assertTrue(self.result()[1])
+
+    def test_missing_secure_boot_result_blocks_validation(self):
+        for channel in summary.PROFILES:
+            with self.subTest(channel=channel):
+                path = self.path(summary.SECURE_BOOT_REPORT, channel=channel)
+                original = path.read_bytes()
+                path.unlink()
+                text, passed = self.result()
+                self.assertFalse(passed)
+                self.assertIn("| Pass: exFAT and unallocated | Missing or incomplete |\n", text)
+                path.write_bytes(original)
+        self.assertTrue(self.result()[1])
+
+    def test_secure_boot_requires_the_enforced_mok_boot_and_the_refusal_without_it(self):
+        def assign(*keys_and_value):
+            *keys, field, value = keys_and_value
+
+            def change(report):
+                target = report
+                for key in keys:
+                    target = target[key]
+                target[field] = value
+            return change
+
+        cases = (
+            assign("passed", False), assign("layout", "mbr"), assign("commit", "b" * 40),
+            assign("expected_secure_boot", False), assign("vtoyefi", "state", "disabled"),
+            assign("boot", "passed", False), assign("boot", "expected_secure_boot", False),
+            assign("boot", "vtoyefi", "state", "inconsistent"),
+            assign("boot", "checks", "positive", "passed", False),
+            assign("boot", "checks", "positive", "secure_boot_enforced", False),
+            assign("boot", "checks", "positive", "mok_enrolled", False),
+            assign("boot", "checks", "positive", "marker_seen", False),
+            assign("boot", "checks", "negative", "passed", False),
+            assign("boot", "checks", "negative", "secure_boot_enforced", False),
+            assign("boot", "checks", "negative", "mok_enrolled", True),
+            assign("boot", "checks", "negative", "marker_seen", True),
+            assign("boot", "checks", "negative", "marker_seen", None),
+        )
+        path, run_report = self.secure_boot_reports()
+        original, original_run = path.read_bytes(), run_report.read_bytes()
+        for index, change in enumerate(cases):
+            with self.subTest(case=index):
+                self.change_secure_boot(change)
+                self.assertFalse(self.result()[1])
+                path.write_bytes(original)
+                run_report.write_bytes(original_run)
+        self.assertTrue(self.result()[1])
+
+    def test_secure_boot_report_must_match_its_run_and_be_unique(self):
+        path, run_report = self.secure_boot_reports()
+        original = run_report.read_bytes()
+        report = json.loads(original)
+        report["accelerator"] = "tcg"
+        self.write(run_report, report)
+        self.assertFalse(self.result()[1])
+        run_report.write_bytes(original)
+        duplicate = run_report.parent.with_name("secureboot-second")
+        duplicate.mkdir()
+        (duplicate / "report.json").write_bytes(original)
+        self.assertFalse(self.result()[1])
+        (duplicate / "report.json").unlink()
+        duplicate.rmdir()
+        self.assertTrue(self.result()[1])
+
+    def test_secure_boot_rereads_both_guest_consoles(self):
+        _, run_report = self.secure_boot_reports()
+        positive = run_report.parent / "positive" / "serial.log"
+        negative = run_report.parent / "negative" / "serial.log"
+        kept_positive, kept_negative = positive.read_bytes(), negative.read_bytes()
+        for log, text in ((positive, "VENDROID_CI_BOOT_FIRMWARE=efi\n"),
+                          (positive, f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=pc\n"),
+                          (negative, f"Verification failed\n{summary.BOOT_MARKER}\n"),
+                          (negative, "BdsDxe: loading Boot0001\n")):
+            with self.subTest(log=log.parent.name, text=text):
+                log.write_text(text, encoding="utf-8")
+                self.assertFalse(self.result()[1])
+                positive.write_bytes(kept_positive)
+                negative.write_bytes(kept_negative)
+        positive.unlink()
+        self.assertFalse(self.result()[1])
+        positive.write_bytes(kept_positive)
+        # Without a visible refusal, the negative control must have run to its deadline.
+        negative.write_text("BdsDxe: loading Boot0001\n", encoding="utf-8")
+        self.change_secure_boot(lambda report: report["boot"]["checks"]["negative"].update(timed_out=True))
+        self.assertTrue(self.result()[1])
+
+    def test_uhci_does_not_require_secure_boot(self):
+        self.assertFalse(self.path(summary.SECURE_BOOT_REPORT, controller="uhci").exists())
         self.assertTrue(self.result()[1])
 
     def test_clear_ventoy_requires_both_verified_outcomes(self):
