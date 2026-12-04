@@ -107,8 +107,23 @@ class VentoyCleaner(
             }
             VentoyPartitionStyle.Gpt -> {
                 val entries = VentoyGpt.readPartitionEntries(device)
-                entries.copyOfRange(2 * VentoyDiskLayout.GPT_PARTITION_ENTRY_SIZE, entries.size)
+                val hasExtraGpt = entries
+                    .copyOfRange(2 * VentoyDiskLayout.GPT_PARTITION_ENTRY_SIZE, entries.size)
                     .any { it.toInt() != 0 }
+                if (hasExtraGpt) {
+                    true
+                } else {
+                    val mbr = device.readBytes(0, VentoyDiskLayout.SECTOR_SIZE)
+                    if (!VentoyMbr.hasBootSignature(mbr)) {
+                        false
+                    } else {
+                        val nonEmptyMbrEntries = VentoyMbr.parse(mbr).filter {
+                            it.type != 0 || it.startSector != 0L || it.sectorCount != 0L
+                        }
+                        nonEmptyMbrEntries.size > 1 ||
+                            nonEmptyMbrEntries.any { it.type != GPT_PROTECTIVE_MBR_TYPE }
+                    }
+                }
             }
         }
 
