@@ -386,6 +386,8 @@ internal class VendroidScsiBlockDevice(
         }
     }
 
+    private var transferChunk: ByteBuffer? = null
+
     private fun transferBlocks(deviceOffset: Long, buffer: ByteBuffer, direction: Direction) {
         check(blockSize > 0 && blocks > 0) { "SCSI device is not initialized" }
         require(buffer.remaining() % blockSize == 0) { "Buffer must contain whole logical blocks" }
@@ -397,7 +399,9 @@ internal class VendroidScsiBlockDevice(
         val maximumChunkBlocks = minOf(65535, maxOf(1, 1024 * 1024 / blockSize))
         // libusbcommunication 0.3.0 ignores arrayOffset(). Give JNI a zero-offset
         // buffer even when callers supply slices or positioned/direct buffers.
-        val chunk = ByteBuffer.allocate(minOf(count, maximumChunkBlocks) * blockSize)
+        val neededBytes = minOf(count, maximumChunkBlocks) * blockSize
+        val chunk = transferChunk?.takeIf { it.capacity() >= neededBytes }
+            ?: ByteBuffer.allocate(neededBytes).also { transferChunk = it }
         while (buffer.hasRemaining()) {
             // Bound each USB command and avoid READ(10)'s 16-bit count overflow.
             val chunkBlocks = minOf(buffer.remaining() / blockSize, maximumChunkBlocks)
