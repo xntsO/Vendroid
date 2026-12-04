@@ -26,6 +26,7 @@ class ExFatFormatter(
         partitionSectorCount: Long,
         label: String = "Ventoy",
         clusterSize: VentoyClusterSize = VentoyClusterSize.Automatic,
+        flush: Boolean = true,
         onProgress: (processedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): ExFatFormatInfo {
         require(device.blockSize == VentoyDiskLayout.SECTOR_SIZE) {
@@ -66,7 +67,7 @@ class ExFatFormatter(
 
         writeUpcaseTable(device, partitionOffsetBytes, layout)
         writeRootDirectory(device, partitionOffsetBytes, layout, label)
-        device.flush()
+        if (flush) device.flush()
 
         return layout
     }

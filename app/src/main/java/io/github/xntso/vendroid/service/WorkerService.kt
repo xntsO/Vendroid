@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -58,7 +59,6 @@ import io.github.xntso.vendroid.utils.timeoutWatchdog
 import io.github.xntso.vendroid.utils.withHeartbeat
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
-import io.github.xntso.vendroid.ventoy.VentoyInstallStage
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
 import io.github.xntso.vendroid.ventoy.VentoyPayload
 import io.github.xntso.vendroid.ventoy.VentoyPayloadCache
@@ -106,6 +106,7 @@ class WorkerService : LifecycleService() {
     private var mVerificationCancelled = false
     private var mLastVentoyProgress: VentoyInstallProgress? = null
     private val mVentoyStallDetector = ProgressStallDetector(VENTOY_STALL_LIMIT_MILLIS)
+    private val mVentoyProgressThrottle = VentoyProgressThrottle(clock = SystemClock::elapsedRealtime)
 
     private val mNotificationManager by lazy {
         getSystemService(NOTIFICATION_SERVICE) as NotificationManager
@@ -474,7 +475,7 @@ class WorkerService : LifecycleService() {
                     val payload = mVentoyOptions.onlinePayloadVersion?.let { version ->
                         VentoyPayloadCache(noBackupFilesDir).load(version)
                     } ?: VentoyPayload.fromAssets(assets)
-                    val installer = VentoyInstaller(payload)
+                    val installer = VentoyInstaller(payload, scratchDir = cacheDir)
                     // Payload checks and cache flushes can outlast the UI's progress timeout.
                     withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                         if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
@@ -689,31 +690,24 @@ class WorkerService : LifecycleService() {
     private fun resendVentoyProgress() {
         val progress = mLastVentoyProgress ?: return
         // Going quiet lets the UI's progress timeout report a worker that stopped advancing.
-        if (!mVentoyStallDetector.isStalled) broadcastVentoyProgress(progress)
+        if (!mVentoyStallDetector.isStalled) {
+            mVentoyProgressThrottle.recordHeartbeat()
+            broadcastVentoyProgress(progress)
+        }
     }
 
     @Synchronized
     private fun sendVentoyProgressUpdate(progress: VentoyInstallProgress) {
         mLastVentoyProgress = progress
         mVentoyStallDetector.recordProgress()
-        broadcastVentoyProgress(progress)
+        if (mVentoyProgressThrottle.shouldBroadcast(progress)) {
+            broadcastVentoyProgress(progress)
+        }
     }
 
     private fun broadcastVentoyProgress(progress: VentoyInstallProgress) {
         ensureWakelock()
-        val range = when (progress.stage) {
-            VentoyInstallStage.ValidatingPayload -> 0L..5L
-            VentoyInstallStage.Partitioning -> 5L..10L
-            VentoyInstallStage.WritingBootloader -> 10L..20L
-            VentoyInstallStage.WritingVentoyPayload -> 20L..70L
-            VentoyInstallStage.FormattingExFat -> 70L..95L
-            VentoyInstallStage.Verifying -> 95L..99L
-            VentoyInstallStage.Complete -> 100L..100L
-        }
-        val fraction = if (progress.totalBytes > 0) {
-            (progress.processedBytes.toDouble() / progress.totalBytes).coerceIn(0.0, 1.0)
-        } else 0.0
-        val processed = range.first + ((range.last - range.first) * fraction).toLong()
+        val processed = ventoyProgressPercent(progress)
         getProgressUpdateIntent(
             mSourceUri,
             mDestDevice,
@@ -946,8 +940,9 @@ object WorkerServiceFlowImpl {
 
                 watchdog.bump()
 
-                val fileBuffer = ByteArray(1024)
-                val deviceBuffer = ByteArray(1024)
+                val verifyBufferSize = minOf(maxOf(1024, bufferSize.toInt()), 2 * 1024 * 1024)
+                val fileBuffer = ByteArray(verifyBufferSize)
+                val deviceBuffer = ByteArray(verifyBufferSize)
 
                 while (currentOffset < imageSize) {
                     if (isVerificationCanceled()) {
@@ -989,10 +984,12 @@ object WorkerServiceFlowImpl {
                         throw UsbCommunicationException(e)
                     }
 
-                    val mismatch = if (read == fileBuffer.size) {
-                        !fileBuffer.contentEquals(deviceBuffer)
-                    } else {
-                        !fileBuffer.copyOf(read).contentEquals(deviceBuffer.copyOf(read))
+                    var mismatch = false
+                    for (i in 0 until read) {
+                        if (fileBuffer[i] != deviceBuffer[i]) {
+                            mismatch = true
+                            break
+                        }
                     }
                     if (mismatch) {
                         Telemetry.captureMessage("Verification failed")

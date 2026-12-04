@@ -674,6 +674,9 @@ fun JobInProgressView(
                         textAlign = TextAlign.Center,
                     )
                 } else {
+                    val sourceDisplayName = remember(uiState.sourceUri) {
+                        uiState.sourceUri?.getDisplayName(context)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center
                     ) {
@@ -684,7 +687,7 @@ fun JobInProgressView(
                         )
                         Text(
                             text = " " + if (uiState.isVerifying) uiState.destDevice?.name
-                            else uiState.sourceUri?.getDisplayName(context),
+                            else sourceDisplayName,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -699,9 +702,7 @@ fun JobInProgressView(
                             ) else stringResource(R.string.to)
                         )
                         Text(
-                            text = " " + if (uiState.isVerifying) uiState.sourceUri?.getDisplayName(
-                                context
-                            )
+                            text = " " + if (uiState.isVerifying) sourceDisplayName
                             else uiState.destDevice?.name,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,

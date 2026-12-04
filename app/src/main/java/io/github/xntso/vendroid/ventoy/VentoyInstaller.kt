@@ -2,6 +2,12 @@ package io.github.xntso.vendroid.ventoy
 
 import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
 import org.tukaani.xz.XZInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.security.SecureRandom
 
 class VentoyInstaller(
@@ -9,6 +15,7 @@ class VentoyInstaller(
     private val exFatFormatter: ExFatFormatter = ExFatFormatter(),
     private val scanner: VentoyDiskScanner = VentoyDiskScanner(),
     private val random: SecureRandom = SecureRandom(),
+    private val scratchDir: File? = null,
 ) {
     fun plan(
         device: RawBlockDevice,
@@ -38,41 +45,42 @@ class VentoyInstaller(
         if (!options.forceInstall && scanner.hasAnyPartition(device)) {
             throw IllegalStateException("The USB drive already has a partition table. Use force install to overwrite it.")
         }
-        requireWritableImages(plan)
+        prepareWritableImages(plan).use { prepared ->
+            onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
+            zeroInstallAreas(device)
 
-        onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
-        zeroInstallAreas(device)
+            onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
+            writePartitionLayout(device, plan)
+            writeCoreImage(device, plan, prepared, onProgress)
 
-        onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
-        writePartitionLayout(device, plan)
-        writeCoreImage(device, plan, onProgress)
+            onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
+            writeVentoyDiskImage(device, plan, prepared, onProgress)
 
-        onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
-        writeVentoyDiskImage(device, plan, onProgress)
+            onProgress(VentoyInstallProgress(VentoyInstallStage.FormattingExFat))
+            exFatFormatter.format(
+                device = device,
+                partitionStartSector = plan.partition1StartSector,
+                partitionSectorCount = plan.partition1SectorCount,
+                label = options.label,
+                clusterSize = options.clusterSize,
+                flush = false,
+            ) { processedBytes, totalBytes ->
+                onProgress(
+                    VentoyInstallProgress(
+                        VentoyInstallStage.FormattingExFat,
+                        processedBytes,
+                        totalBytes,
+                    ),
+                )
+            }
+            device.flush()
 
-        onProgress(VentoyInstallProgress(VentoyInstallStage.FormattingExFat))
-        exFatFormatter.format(
-            device = device,
-            partitionStartSector = plan.partition1StartSector,
-            partitionSectorCount = plan.partition1SectorCount,
-            label = options.label,
-            clusterSize = options.clusterSize,
-        ) { processedBytes, totalBytes ->
-            onProgress(
-                VentoyInstallProgress(
-                    VentoyInstallStage.FormattingExFat,
-                    processedBytes,
-                    totalBytes,
-                ),
-            )
+            onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
+            verifyPartitionLayout(device, plan)
+            verifyWrittenPayloads(device, plan, prepared, onProgress)
+            onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
+            return plan
         }
-        device.flush()
-
-        onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
-        verifyPartitionLayout(device, plan)
-        verifyWrittenPayloads(device, plan, onProgress)
-        onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
-        return plan
     }
 
     fun upgrade(
@@ -135,49 +143,83 @@ class VentoyInstaller(
             onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
             return scanner.scan(device) ?: diskInfo.copy(needsRepair = false)
         }
-        requireWritableImages(plan)
-        val preservedCoreTail = device.readBytes(
-            CORE_TAIL_START_SECTOR * VentoyDiskLayout.SECTOR_SIZE,
-            CORE_TAIL_SECTOR_COUNT * VentoyDiskLayout.SECTOR_SIZE,
-        )
+        prepareWritableImages(plan).use { prepared ->
+            val preservedCoreTail = device.readBytes(
+                CORE_TAIL_START_SECTOR * VentoyDiskLayout.SECTOR_SIZE,
+                CORE_TAIL_SECTOR_COUNT * VentoyDiskLayout.SECTOR_SIZE,
+            )
 
-        onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
-        if (plan.partitionStyle == VentoyPartitionStyle.Mbr) {
-            writeMbr(
-                device,
-                plan,
-                preservedUuid,
-                preservedDiskSignature,
-                preservedExtraPartitionEntries,
-            )
-        } else {
-            repairGptMetadata(
-                device = device,
-                plan = plan,
-                bootImage = payload.bootImage(),
-                preservedVentoyUuid = preservedUuid,
-                preservedDiskSignature = preservedDiskSignature,
-            )
+            onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
+            if (plan.partitionStyle == VentoyPartitionStyle.Mbr) {
+                writeMbr(
+                    device,
+                    plan,
+                    preservedUuid,
+                    preservedDiskSignature,
+                    preservedExtraPartitionEntries,
+                )
+            } else {
+                repairGptMetadata(
+                    device = device,
+                    plan = plan,
+                    bootImage = payload.bootImage(),
+                    preservedVentoyUuid = preservedUuid,
+                    preservedDiskSignature = preservedDiskSignature,
+                )
+            }
+            writeCoreImage(device, plan, prepared, onProgress, preserveTail = true)
+
+            onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
+            writeVentoyDiskImage(device, plan, prepared, onProgress)
+            device.flush()
+
+            onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
+            verifyPartitionLayout(device, plan)
+            verifyWrittenPayloads(device, plan, prepared, onProgress, preservedCoreTail)
+            onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
+            return scanner.scan(device) ?: diskInfo.copy(installedVersion = payload.version)
         }
-        writeCoreImage(device, plan, onProgress, preserveTail = true)
-
-        onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
-        writeVentoyDiskImage(device, plan, onProgress)
-        device.flush()
-
-        onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
-        verifyPartitionLayout(device, plan)
-        verifyWrittenPayloads(device, plan, onProgress, preservedCoreTail)
-        onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
-        return scanner.scan(device) ?: diskInfo.copy(installedVersion = payload.version)
     }
 
-    /** Fails on an unusable payload while the drive is still untouched. */
-    private fun requireWritableImages(plan: VentoyInstallPlan) {
+    /**
+     * Validates and decompresses payload images before touching the drive so subsequent write and
+     * verify passes do not re-run XZ decompression. Falls back to streaming if staging fails.
+     */
+    private fun prepareWritableImages(plan: VentoyInstallPlan): PreparedPayloads {
         require(payload.bootImage().size >= VentoyDiskLayout.SECTOR_SIZE) {
             "boot.img must contain at least one 512-byte sector"
         }
-        val coreBytes = payload.openCoreImage().use(::decompressedSize)
+        val coreBytes = readCoreImage(plan)
+        val expectedVentoyBytes = plan.partition2SectorCount * VentoyDiskLayout.SECTOR_SIZE
+        val stagedVentoyDisk = stageVentoyDiskImage(expectedVentoyBytes)
+        if (stagedVentoyDisk == null) {
+            val ventoyBytes = payload.openVentoyDiskImage().use(::decompressedSize)
+            require(ventoyBytes == expectedVentoyBytes) {
+                "Ventoy disk image decompressed to $ventoyBytes bytes."
+            }
+        }
+        return PreparedPayloads(coreBytes, stagedVentoyDisk)
+    }
+
+    private fun readCoreImage(plan: VentoyInstallPlan): ByteArray {
+        val output = ByteArrayOutputStream(MBR_CORE_SECTOR_COUNT.toInt() * VentoyDiskLayout.SECTOR_SIZE)
+        payload.openCoreImage().use { compressed ->
+            XZInputStream(compressed).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (output.size().toLong() + read > MAX_CORE_IMAGE_BYTES) {
+                        throw IllegalArgumentException(
+                            "Ventoy core image decompressed to more than $MAX_CORE_IMAGE_BYTES bytes.",
+                        )
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        val bytes = output.toByteArray()
+        val coreBytes = bytes.size.toLong()
         when (plan.partitionStyle) {
             VentoyPartitionStyle.Mbr -> require(
                 coreBytes == MBR_CORE_SECTOR_COUNT * VentoyDiskLayout.SECTOR_SIZE,
@@ -186,13 +228,49 @@ class VentoyInstaller(
                 coreBytes >= GPT_CORE_SECTOR_COUNT * VentoyDiskLayout.SECTOR_SIZE,
             ) { "Ventoy core image decompressed to $coreBytes bytes." }
         }
-        val ventoyBytes = payload.openVentoyDiskImage().use(::decompressedSize)
-        require(ventoyBytes == plan.partition2SectorCount * VentoyDiskLayout.SECTOR_SIZE) {
-            "Ventoy disk image decompressed to $ventoyBytes bytes."
+        return bytes
+    }
+
+    private fun stageVentoyDiskImage(expectedBytes: Long): File? {
+        val directory = scratchDir ?: return null
+        var tempFile: File? = null
+        return try {
+            directory.mkdirs()
+            val file = File.createTempFile("ventoy-disk-", ".img", directory)
+            tempFile = file
+            var size = 0L
+            payload.openVentoyDiskImage().use { compressed ->
+                XZInputStream(compressed).use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(1024 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            size += read
+                            if (size > expectedBytes) {
+                                throw IllegalArgumentException(
+                                    "Ventoy disk image decompressed to more than $expectedBytes bytes.",
+                                )
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+            }
+            require(size == expectedBytes) {
+                "Ventoy disk image decompressed to $size bytes."
+            }
+            file
+        } catch (_: IOException) {
+            tempFile?.delete()
+            null
+        } catch (error: Throwable) {
+            tempFile?.delete()
+            throw error
         }
     }
 
-    private fun decompressedSize(compressed: java.io.InputStream): Long =
+    private fun decompressedSize(compressed: InputStream): Long =
         XZInputStream(compressed).use { input ->
             val buffer = ByteArray(1024 * 1024)
             var size = 0L
@@ -203,6 +281,28 @@ class VentoyInstaller(
             }
             size
         }
+
+    private inner class PreparedPayloads(
+        val coreBytes: ByteArray,
+        private val stagedVentoyDisk: File?,
+    ) : Closeable {
+        fun openCoreImage(): InputStream = ByteArrayInputStream(coreBytes)
+
+        fun openVentoyDiskImage(): InputStream {
+            stagedVentoyDisk?.let { return it.inputStream() }
+            val compressed = payload.openVentoyDiskImage()
+            return try {
+                XZInputStream(compressed)
+            } catch (error: Throwable) {
+                compressed.close()
+                throw error
+            }
+        }
+
+        override fun close() {
+            stagedVentoyDisk?.delete()
+        }
+    }
 
     private fun zeroInstallAreas(device: RawBlockDevice) {
         val zeroLength = minOf(2L * 1024L * 1024L, device.sizeBytes)
@@ -269,6 +369,7 @@ class VentoyInstaller(
     private fun writeCoreImage(
         device: RawBlockDevice,
         plan: VentoyInstallPlan,
+        prepared: PreparedPayloads,
         onProgress: (VentoyInstallProgress) -> Unit,
         preserveTail: Boolean = false,
     ) {
@@ -291,18 +392,16 @@ class VentoyInstaller(
         // protect them from a disconnect or partial write during the update.
         val sectorsToWrite = if (preserveTail) CORE_TAIL_START_SECTOR - startSector else sectorCount
         val expectedBytes = sectorsToWrite * VentoyDiskLayout.SECTOR_SIZE
-        payload.openCoreImage().use { compressed ->
-            XZInputStream(compressed).use { input ->
-                copyExactToDevice(
-                    input = input,
-                    device = device,
-                    offset = startSector * VentoyDiskLayout.SECTOR_SIZE,
-                    expectedBytes = expectedBytes,
-                    stage = VentoyInstallStage.WritingBootloader,
-                    onProgress = onProgress,
-                    requireEndOfStream = requireEndOfStream && !preserveTail,
-                )
-            }
+        prepared.openCoreImage().use { input ->
+            copyExactToDevice(
+                input = input,
+                device = device,
+                offset = startSector * VentoyDiskLayout.SECTOR_SIZE,
+                expectedBytes = expectedBytes,
+                stage = VentoyInstallStage.WritingBootloader,
+                onProgress = onProgress,
+                requireEndOfStream = requireEndOfStream && !preserveTail,
+            )
         }
         if (plan.partitionStyle == VentoyPartitionStyle.Gpt) {
             device.write(GPT_CORE_PATCH_OFFSET, byteArrayOf(0x23))
@@ -312,26 +411,25 @@ class VentoyInstaller(
     private fun writeVentoyDiskImage(
         device: RawBlockDevice,
         plan: VentoyInstallPlan,
+        prepared: PreparedPayloads,
         onProgress: (VentoyInstallProgress) -> Unit,
     ) {
         val partitionBytes = plan.partition2SectorCount * VentoyDiskLayout.SECTOR_SIZE
-        payload.openVentoyDiskImage().use { compressed ->
-            XZInputStream(compressed).use { input ->
-                copyToDevice(
-                    input = input,
-                    device = device,
-                    offset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE,
-                    maxBytes = partitionBytes,
-                    expectedBytes = partitionBytes,
-                    stage = VentoyInstallStage.WritingVentoyPayload,
-                    onProgress = onProgress,
-                )
-            }
+        prepared.openVentoyDiskImage().use { input ->
+            copyToDevice(
+                input = input,
+                device = device,
+                offset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE,
+                maxBytes = partitionBytes,
+                expectedBytes = partitionBytes,
+                stage = VentoyInstallStage.WritingVentoyPayload,
+                onProgress = onProgress,
+            )
         }
     }
 
     private fun copyToDevice(
-        input: java.io.InputStream,
+        input: InputStream,
         device: RawBlockDevice,
         offset: Long,
         maxBytes: Long,
@@ -341,15 +439,16 @@ class VentoyInstaller(
     ) {
         val buffer = ByteArray(1024 * 1024)
         var written = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            if (written + read > maxBytes) {
-                throw IllegalStateException("Ventoy payload exceeds reserved disk area.")
-            }
+        while (written < maxBytes) {
+            val requested = minOf(buffer.size.toLong(), maxBytes - written).toInt()
+            val read = readUpTo(input, buffer, requested)
+            if (read == 0) break
             device.write(offset + written, buffer, 0, read)
             written += read
             onProgress(VentoyInstallProgress(stage, written, expectedBytes))
+        }
+        if (written == maxBytes && input.read() >= 0) {
+            throw IllegalStateException("Ventoy payload exceeds reserved disk area.")
         }
         require(written == expectedBytes) {
             "Ventoy payload decompressed to $written bytes; expected $expectedBytes bytes."
@@ -357,7 +456,7 @@ class VentoyInstaller(
     }
 
     private fun copyExactToDevice(
-        input: java.io.InputStream,
+        input: InputStream,
         device: RawBlockDevice,
         offset: Long,
         expectedBytes: Long,
@@ -369,7 +468,7 @@ class VentoyInstaller(
         var written = 0L
         while (written < expectedBytes) {
             val requested = minOf(buffer.size.toLong(), expectedBytes - written).toInt()
-            val read = input.read(buffer, 0, requested)
+            val read = readUpTo(input, buffer, requested)
             require(read > 0) {
                 "Ventoy payload decompressed to $written bytes; expected at least $expectedBytes bytes."
             }
@@ -384,6 +483,16 @@ class VentoyInstaller(
         }
     }
 
+    private fun readUpTo(input: InputStream, buffer: ByteArray, maxBytes: Int): Int {
+        var total = 0
+        while (total < maxBytes) {
+            val read = input.read(buffer, total, maxBytes - total)
+            if (read <= 0) break
+            total += read
+        }
+        return total
+    }
+
     private fun verifyPartitionLayout(device: RawBlockDevice, plan: VentoyInstallPlan) {
         when (plan.partitionStyle) {
             VentoyPartitionStyle.Mbr -> verifyMbr(device, plan)
@@ -394,6 +503,7 @@ class VentoyInstaller(
     private fun verifyWrittenPayloads(
         device: RawBlockDevice,
         plan: VentoyInstallPlan,
+        prepared: PreparedPayloads,
         onProgress: (VentoyInstallProgress) -> Unit,
         preservedCoreTail: ByteArray? = null,
     ) {
@@ -408,62 +518,58 @@ class VentoyInstaller(
         val coreBytes = coreSectorCount * VentoyDiskLayout.SECTOR_SIZE
         val ventoyBytes = plan.partition2SectorCount * VentoyDiskLayout.SECTOR_SIZE
         val totalBytes = coreBytes + ventoyBytes
-        payload.openCoreImage().use { compressed ->
-            XZInputStream(compressed).use { input ->
-                verifyCompressedPayload(
-                    input = input,
-                    device = device,
-                    offset = coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
-                    expectedBytes = coreBytes,
-                    requireEndOfStream = plan.partitionStyle == VentoyPartitionStyle.Mbr,
-                    patchedByteOffset = if (plan.partitionStyle == VentoyPartitionStyle.Gpt) {
-                        GPT_CORE_PATCH_OFFSET -
-                            coreStartSector * VentoyDiskLayout.SECTOR_SIZE
-                    } else {
-                        null
-                    },
-                    replacement = preservedCoreTail?.let { bytes ->
-                        PayloadReplacement(
-                            byteOffset = CORE_TAIL_START_SECTOR *
-                                VentoyDiskLayout.SECTOR_SIZE -
-                                coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
-                            bytes = bytes,
-                        )
-                    },
-                ) { verified ->
-                    onProgress(
-                        VentoyInstallProgress(
-                            VentoyInstallStage.Verifying,
-                            verified,
-                            totalBytes,
-                        ),
+        prepared.openCoreImage().use { input ->
+            verifyPayloadStream(
+                input = input,
+                device = device,
+                offset = coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
+                expectedBytes = coreBytes,
+                requireEndOfStream = plan.partitionStyle == VentoyPartitionStyle.Mbr,
+                patchedByteOffset = if (plan.partitionStyle == VentoyPartitionStyle.Gpt) {
+                    GPT_CORE_PATCH_OFFSET -
+                        coreStartSector * VentoyDiskLayout.SECTOR_SIZE
+                } else {
+                    null
+                },
+                replacement = preservedCoreTail?.let { bytes ->
+                    PayloadReplacement(
+                        byteOffset = CORE_TAIL_START_SECTOR *
+                            VentoyDiskLayout.SECTOR_SIZE -
+                            coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
+                        bytes = bytes,
                     )
-                }
+                },
+            ) { verified ->
+                onProgress(
+                    VentoyInstallProgress(
+                        VentoyInstallStage.Verifying,
+                        verified,
+                        totalBytes,
+                    ),
+                )
             }
         }
-        payload.openVentoyDiskImage().use { compressed ->
-            XZInputStream(compressed).use { input ->
-                verifyCompressedPayload(
-                    input = input,
-                    device = device,
-                    offset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE,
-                    expectedBytes = ventoyBytes,
-                    requireEndOfStream = true,
-                ) { verified ->
-                    onProgress(
-                        VentoyInstallProgress(
-                            VentoyInstallStage.Verifying,
-                            coreBytes + verified,
-                            totalBytes,
-                        ),
-                    )
-                }
+        prepared.openVentoyDiskImage().use { input ->
+            verifyPayloadStream(
+                input = input,
+                device = device,
+                offset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE,
+                expectedBytes = ventoyBytes,
+                requireEndOfStream = true,
+            ) { verified ->
+                onProgress(
+                    VentoyInstallProgress(
+                        VentoyInstallStage.Verifying,
+                        coreBytes + verified,
+                        totalBytes,
+                    ),
+                )
             }
         }
     }
 
-    private fun verifyCompressedPayload(
-        input: java.io.InputStream,
+    private fun verifyPayloadStream(
+        input: InputStream,
         device: RawBlockDevice,
         offset: Long,
         expectedBytes: Long,
@@ -473,10 +579,11 @@ class VentoyInstaller(
         onProgress: (Long) -> Unit,
     ) {
         val expected = ByteArray(1024 * 1024)
+        val actual = ByteArray(1024 * 1024)
         var verified = 0L
         while (verified < expectedBytes) {
             val requested = minOf(expected.size.toLong(), expectedBytes - verified).toInt()
-            val read = input.read(expected, 0, requested)
+            val read = readUpTo(input, expected, requested)
             require(read > 0) {
                 "Ventoy payload decompressed to $verified bytes during verification; " +
                     "expected at least $expectedBytes bytes."
@@ -497,11 +604,11 @@ class VentoyInstaller(
                     )
                 }
             }
-            val actual = device.readBytes(offset + verified, read)
-            if (!expected.copyOf(read).contentEquals(actual)) {
-                var mismatch = 0
-                while (expected[mismatch] == actual[mismatch]) mismatch++
-                throw VentoyVerificationFailedException(offset + verified + mismatch)
+            device.read(offset + verified, actual, 0, read)
+            for (index in 0 until read) {
+                if (expected[index] != actual[index]) {
+                    throw VentoyVerificationFailedException(offset + verified + index)
+                }
             }
             verified += read
             onProgress(verified)
@@ -557,6 +664,7 @@ class VentoyInstaller(
         const val CORE_TAIL_SECTOR_COUNT = 8
         const val MBR_CORE_SECTOR_COUNT = 2047L
         const val GPT_CORE_SECTOR_COUNT = 2014L
+        const val MAX_CORE_IMAGE_BYTES = 2L * 1024L * 1024L
     }
 
     private data class PayloadReplacement(
