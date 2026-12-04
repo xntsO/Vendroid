@@ -6,9 +6,6 @@ Vendroid uses Python, pytest, Appium, and QEMU to exercise the Android UI and US
 
 - `tests/test_vendroid_smoke.py` checks the Vendroid home screen and primary Ventoy action.
 - `tests/test_qemu.py` covers QEMU USB hotplugging and Ventoy operations.
-- `tests/test_generic.py` contains inherited raw-image tests marked `legacy_etchdroid`.
-
-Pytest excludes `legacy_etchdroid` tests by default because they do not match the current Vendroid Ventoy flow.
 
 ## Continuous integration
 

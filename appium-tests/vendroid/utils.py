@@ -1,14 +1,10 @@
 import appium.webdriver
-import vendroid
 import re
-import tempfile
 from appium.webdriver.common.appiumby import AppiumBy
-from collections import namedtuple
-from contextlib import contextmanager
 from pathlib import Path
 from selenium.common import ElementNotVisibleException, NoSuchElementException
 from selenium.webdriver.support.wait import WebDriverWait
-from typing import Any, Generator
+from typing import Any
 
 
 def used(*a, **k):
@@ -48,13 +44,6 @@ def wait_for_element(
     )
 
 
-def find_element(
-    driver: appium.webdriver.Remote,
-    xpath: str,
-) -> appium.webdriver.WebElement:
-    return wait_for_element(driver, xpath, timeout=0.5)
-
-
 def get_adb_udid(driver: appium.webdriver.Remote) -> str:
     return driver.capabilities["deviceUDID"]
 
@@ -90,41 +79,6 @@ def run_adb_command(
     if not result:
         raise RuntimeError("Failed to run adb command")
     return result
-
-
-def grant_permissions(driver: appium.webdriver.Remote, permissions: list[str]) -> None:
-    run_adb_command(
-        driver,
-        "pm",
-        "grant",
-        vendroid.package_name,
-        *permissions,
-    )
-
-
-PathFilenamePair = namedtuple("PathFilenamePair", ["path", "filename"])
-
-
-@contextmanager
-def device_temp_sparse_file(
-    driver: appium.webdriver.Remote,
-    name_prefix: str,
-    name_suffix: str,
-    size: int | str,
-    path: str = "/sdcard/Download/",
-) -> Generator[PathFilenamePair, None, None]:
-    temp_file_name = tempfile.mktemp(prefix=name_prefix, suffix=name_suffix, dir=path)
-    run_adb_command(
-        driver,
-        "truncate",
-        "-s",
-        str(size),
-        temp_file_name,
-    )
-    try:
-        yield PathFilenamePair(temp_file_name, Path(temp_file_name).name)
-    finally:
-        run_adb_command(driver, "rm", "-f", temp_file_name)
 
 
 # threadtime format: "MM-DD HH:MM:SS.mmm  PID  TID LEVEL TAG: msg"
