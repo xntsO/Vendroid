@@ -16,6 +16,8 @@ class VentoyInstaller(
     private val scanner: VentoyDiskScanner = VentoyDiskScanner(),
     private val random: SecureRandom = SecureRandom(),
     private val scratchDir: File? = null,
+    private val onMediaMutating: () -> Unit = {},
+    private val onMediaMutated: () -> Unit = {},
 ) {
     fun plan(
         device: RawBlockDevice,
@@ -31,8 +33,6 @@ class VentoyInstaller(
     fun install(
         device: RawBlockDevice,
         options: VentoyInstallOptions = VentoyInstallOptions(),
-        onMediaMutating: () -> Unit = {},
-        onMediaMutated: () -> Unit = {},
         onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyInstallPlan {
         require(options.secureBoot) {
@@ -89,7 +89,6 @@ class VentoyInstaller(
 
     fun upgrade(
         device: RawBlockDevice,
-        onMediaMutated: () -> Unit = {},
         onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyDiskInfo {
         onProgress(VentoyInstallProgress(VentoyInstallStage.ValidatingPayload))

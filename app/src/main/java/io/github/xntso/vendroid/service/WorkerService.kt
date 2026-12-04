@@ -485,7 +485,6 @@ class WorkerService : LifecycleService() {
                     val payload = mVentoyOptions.onlinePayloadVersion?.let { version ->
                         VentoyPayloadCache(noBackupFilesDir).load(version)
                     } ?: VentoyPayload.fromAssets(assets)
-                    val installer = VentoyInstaller(payload, scratchDir = cacheDir)
                     val refreshMediaIdentity = {
                         if (mVentoyOptions.expectedMediaIdentity != null) {
                             runCatching { VentoyMediaIdentity.capture(rawBlockDevice, selectedLun) }
@@ -495,27 +494,30 @@ class WorkerService : LifecycleService() {
                                 }
                         }
                     }
+                    val installer = VentoyInstaller(
+                        payload = payload,
+                        scratchDir = cacheDir,
+                        onMediaMutating = {
+                            mVentoyOptions.expectedMediaIdentity?.let { identity ->
+                                mVentoyOptions = mVentoyOptions.copy(
+                                    expectedMediaIdentity = identity.copy(allowZeroedOnRetry = true),
+                                )
+                            }
+                        },
+                        onMediaMutated = refreshMediaIdentity,
+                    )
                     // Payload checks and cache flushes can outlast the UI's progress timeout.
                     withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                         if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
                             installer.upgrade(
                                 device = rawBlockDevice,
                                 onProgress = ::sendVentoyProgressUpdate,
-                                onMediaMutated = refreshMediaIdentity,
                             )
                         } else {
                             installer.install(
                                 device = rawBlockDevice,
                                 options = mVentoyOptions.toInstallOptions(),
                                 onProgress = ::sendVentoyProgressUpdate,
-                                onMediaMutating = {
-                                    mVentoyOptions.expectedMediaIdentity?.let { identity ->
-                                        mVentoyOptions = mVentoyOptions.copy(
-                                            expectedMediaIdentity = identity.copy(allowZeroedOnRetry = true),
-                                        )
-                                    }
-                                },
-                                onMediaMutated = refreshMediaIdentity,
                             )
                         }
                     }
