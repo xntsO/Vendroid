@@ -25,6 +25,7 @@ internal object VentoyGpt {
     private const val HEADER_SIZE = 92
     private const val HEADER_REVISION = 0x0001_0000L
     private const val VENTOY_EFI_PARTITION_ATTRIBUTES = Long.MIN_VALUE
+    private const val BASIC_DATA_PARTITION_NAME = "Basic data partition"
     private val signature = "EFI PART".encodeToByteArray()
     private val basicDataPartitionType = byteArrayOf(
         0xA2.toByte(), 0xA0.toByte(), 0xD0.toByte(), 0xEB.toByte(),
@@ -45,9 +46,6 @@ internal object VentoyGpt {
             "GPT support requires 512-byte logical sectors."
         }
 
-        val totalSectors = device.sizeBytes / VentoyDiskLayout.SECTOR_SIZE
-        val backupHeaderSector = totalSectors - 1
-        val backupTableStartSector = backupHeaderSector - VentoyDiskLayout.GPT_TABLE_SECTOR_COUNT
         val entries = ByteArray(
             VentoyDiskLayout.GPT_PARTITION_ENTRY_COUNT *
                 VentoyDiskLayout.GPT_PARTITION_ENTRY_SIZE,
@@ -71,7 +69,106 @@ internal object VentoyGpt {
             random = random,
         )
 
-        val diskGuid = randomGuid(random)
+        writeTables(device, entries, randomGuid(random))
+    }
+
+    /**
+     * Writes primary and backup tables holding one Microsoft basic data partition, as Windows
+     * and Linux create for an ordinary single-volume drive.
+     */
+    fun writeSingleBasicData(
+        device: RawBlockDevice,
+        startSector: Long,
+        endSector: Long,
+        random: SecureRandom,
+    ) {
+        require(device.blockSize == VentoyDiskLayout.SECTOR_SIZE) {
+            "GPT support requires 512-byte logical sectors."
+        }
+        val totalSectors = device.sizeBytes / VentoyDiskLayout.SECTOR_SIZE
+        require(startSector >= VentoyDiskLayout.GPT_FIRST_USABLE_SECTOR &&
+            endSector >= startSector &&
+            endSector <= totalSectors - VentoyDiskLayout.GPT_BACKUP_SECTOR_COUNT - 1
+        ) {
+            "GPT partition lies outside the usable sectors."
+        }
+        val entries = ByteArray(
+            VentoyDiskLayout.GPT_PARTITION_ENTRY_COUNT *
+                VentoyDiskLayout.GPT_PARTITION_ENTRY_SIZE,
+        )
+        writePartitionEntry(
+            destination = entries,
+            index = 0,
+            startSector = startSector,
+            endSector = endSector,
+            attributes = 0,
+            name = BASIC_DATA_PARTITION_NAME,
+            random = random,
+        )
+        writeTables(device, entries, randomGuid(random))
+    }
+
+    /**
+     * Reads a GPT that must have two valid, matching copies and exactly one basic data
+     * partition. Throws IllegalArgumentException otherwise.
+     */
+    fun readSingleBasicData(device: RawBlockDevice): GptPartitionEntry {
+        require(device.blockSize == VentoyDiskLayout.SECTOR_SIZE) {
+            "GPT support requires 512-byte logical sectors."
+        }
+        val totalSectors = device.sizeBytes / VentoyDiskLayout.SECTOR_SIZE
+        val lastSector = totalSectors - 1
+        val lastUsableSector = totalSectors - VentoyDiskLayout.GPT_BACKUP_SECTOR_COUNT - 1
+        val primary = readCopy(
+            device = device,
+            headerSector = VentoyDiskLayout.GPT_PRIMARY_HEADER_SECTOR,
+            expectedBackupSector = lastSector,
+            expectedTableStartSector = VentoyDiskLayout.GPT_PRIMARY_TABLE_START_SECTOR,
+            expectedLastUsableSector = lastUsableSector,
+        )
+        val backup = readCopy(
+            device = device,
+            headerSector = lastSector,
+            expectedBackupSector = VentoyDiskLayout.GPT_PRIMARY_HEADER_SECTOR,
+            expectedTableStartSector = lastSector - VentoyDiskLayout.GPT_TABLE_SECTOR_COUNT,
+            expectedLastUsableSector = lastUsableSector,
+        )
+        require(primary.header.diskGuid.contentEquals(backup.header.diskGuid)) {
+            "Primary and backup GPT disk GUIDs differ."
+        }
+        require(primary.entries.contentEquals(backup.entries)) {
+            "Primary and backup GPT partition tables differ."
+        }
+        val partition = parsePartitionEntry(primary.entries, 0)
+        require(partition.typeGuid.contentEquals(basicDataPartitionType)) {
+            "The GPT partition is not a basic data partition."
+        }
+        require(partition.startSector >= VentoyDiskLayout.GPT_FIRST_USABLE_SECTOR &&
+            partition.endSector >= partition.startSector &&
+            partition.endSector <= lastUsableSector
+        ) {
+            "Invalid GPT partition range."
+        }
+        require(primary.entries.copyOfRange(
+            VentoyDiskLayout.GPT_PARTITION_ENTRY_SIZE,
+            primary.entries.size,
+        ).all { it.toInt() == 0 }) {
+            "The GPT contains more than one partition."
+        }
+        return partition
+    }
+
+    /** The full partition entry array of a recognizable Ventoy GPT, including unused entries. */
+    fun readPartitionEntries(device: RawBlockDevice): ByteArray = readState(device).entries.copyOf()
+
+    private fun writeTables(
+        device: RawBlockDevice,
+        entries: ByteArray,
+        diskGuid: ByteArray,
+    ) {
+        val totalSectors = device.sizeBytes / VentoyDiskLayout.SECTOR_SIZE
+        val backupHeaderSector = totalSectors - 1
+        val backupTableStartSector = backupHeaderSector - VentoyDiskLayout.GPT_TABLE_SECTOR_COUNT
         val entriesCrc = crc32(entries)
         val primaryHeader = buildHeader(
             currentSector = VentoyDiskLayout.GPT_PRIMARY_HEADER_SECTOR,
