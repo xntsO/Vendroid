@@ -13,9 +13,11 @@ import io.github.xntso.vendroid.getStartJobIntent
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
 import io.github.xntso.vendroid.ventoy.VentoyClearMode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito
 import org.robolectric.Robolectric
@@ -56,6 +58,19 @@ class WorkerServiceOperationTest {
             // Debug and stable builds refuse drives above 2 TiB, as installation does.
             assertEquals(BuildConfig.IS_PREVIEW, options.allowLargeDrives)
         }
+    }
+
+    @Test
+    fun `install options enforce the build Secure Boot toggle gate`() {
+        val enabled = workerInstallOptions(VentoyJobOptions(secureBoot = true), allowSecureBootToggle = false)
+        assertTrue(enabled.secureBoot)
+
+        assertThrows<IllegalArgumentException> {
+            workerInstallOptions(VentoyJobOptions(secureBoot = false), allowSecureBootToggle = false)
+        }
+
+        val disabled = workerInstallOptions(VentoyJobOptions(secureBoot = false), allowSecureBootToggle = true)
+        assertFalse(disabled.secureBoot)
     }
 
     /**

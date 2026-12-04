@@ -64,6 +64,7 @@ import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
 import io.github.xntso.vendroid.ventoy.IdentityTrackingRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyCleaner
 import io.github.xntso.vendroid.ventoy.VentoyClearOptions
+import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
 import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
@@ -104,6 +105,20 @@ const val IO_TIMEOUT = 10 * 1000L
  */
 internal fun workerClearOptions(options: VentoyJobOptions): VentoyClearOptions =
     options.toClearOptions(allowLargeDrives = BuildConfig.IS_PREVIEW)
+
+/**
+ * Enforces the build's Secure Boot toggle gate on fresh installs even if a caller constructs an
+ * intent directly. Updates always preserve the drive's detected Secure Boot state.
+ */
+internal fun workerInstallOptions(
+    options: VentoyJobOptions,
+    allowSecureBootToggle: Boolean = BuildConfig.SECURE_BOOT_TOGGLE_ENABLED,
+): VentoyInstallOptions {
+    require(options.secureBoot || allowSecureBootToggle) {
+        "Turning Secure Boot off requires the Vendroid beta."
+    }
+    return options.toInstallOptions()
+}
 
 class WorkerService : LifecycleService() {
     private var mLoggedNotificationWarning = false
@@ -550,7 +565,7 @@ class WorkerService : LifecycleService() {
                             } else {
                                 installer.install(
                                     device = trackedDevice,
-                                    options = mVentoyOptions.toInstallOptions(),
+                                    options = workerInstallOptions(mVentoyOptions),
                                     onProgress = ::sendVentoyProgressUpdate,
                                 )
                             }

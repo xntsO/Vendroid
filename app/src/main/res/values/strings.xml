@@ -194,4 +194,10 @@
     <string name="card_reader_slot_title">Card reader slot</string>
     <string name="card_reader_slot_label">Slot %1$d · %2$s</string>
     <string name="card_reader_single_slot_label">Slot %1$d (LUN %2$d) · %3$s</string>
+    <string name="secure_boot">Secure Boot</string>
+    <string name="secure_boot_description">Includes Ventoy\'s Secure Boot shim and MOK key. Turn off if your PC does not use Secure Boot or cannot enroll keys.</string>
+    <string name="secure_boot_toggle_preview_only">Always enabled in this build. Turning Secure Boot off is available in Vendroid Beta until hardware firmware checks are completed.</string>
+    <string name="secure_boot_status_enabled">Secure Boot: Enabled</string>
+    <string name="secure_boot_status_disabled">Secure Boot: Disabled</string>
+    <string name="secure_boot_disabled">Secure Boot off</string>
 </resources>

@@ -35,6 +35,7 @@ val vendroidVersionCode = providers.environmentVariable("VENDROID_VERSION_CODE")
         code
     }
 val stableGptEnabled = true
+val stableSecureBootToggleEnabled = false
 // Distribution sets a numbered suffix from the release tag, such as -beta.2.
 val betaVersionSuffix = providers.environmentVariable("VENDROID_BETA_SUFFIX").orNull
     ?.takeIf { it.isNotEmpty() }
@@ -77,6 +78,7 @@ android {
         versionName = "0.2.0"
         buildConfigField("boolean", "IS_PREVIEW", "false")
         buildConfigField("boolean", "GPT_ENABLED", stableGptEnabled.toString())
+        buildConfigField("boolean", "SECURE_BOOT_TOGGLE_ENABLED", stableSecureBootToggleEnabled.toString())
         buildConfigField("String", "VENTOY_VERSION", "\"$pinnedVentoyVersion\"")
         buildConfigField("String", "VENTOY_SOURCE_COMMIT", "\"$ventoySourceCommit\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -126,6 +128,7 @@ android {
             versionNameSuffix = betaVersionSuffix
             buildConfigField("boolean", "IS_PREVIEW", "true")
             buildConfigField("boolean", "GPT_ENABLED", "true")
+            buildConfigField("boolean", "SECURE_BOOT_TOGGLE_ENABLED", "true")
             signingConfig = if (releaseSigningConfigured) {
                 signingConfigs.getByName("release")
             } else {

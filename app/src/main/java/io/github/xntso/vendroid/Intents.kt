@@ -58,6 +58,8 @@ data class VentoyJobOptions(
     val targetLun: Int = 0,
     /** Snapshot of the scanned medium verified before the worker writes to the selected LUN. */
     val expectedMediaIdentity: VentoyMediaIdentity? = null,
+    /** Whether Ventoy's Secure Boot shim and MOK key are kept in VTOYEFI on install. */
+    val secureBoot: Boolean = true,
 ) : Parcelable {
     fun usbTransferLimitBytes(): Int? = if (smallUsbTransfers) SMALL_USB_TRANSFER_BYTES else null
 
@@ -67,6 +69,7 @@ data class VentoyJobOptions(
         reservedSpaceBytes = reservedSpaceBytes,
         clusterSize = clusterSize,
         partitionStyle = partitionStyle,
+        secureBoot = secureBoot,
     )
 
     /** @param allowLargeDrives whether this build may write drives above 2 TiB. */
