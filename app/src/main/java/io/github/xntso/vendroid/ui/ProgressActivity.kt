@@ -105,6 +105,7 @@ import io.github.xntso.vendroid.AppSettings
 import io.github.xntso.vendroid.Intents
 import io.github.xntso.vendroid.R
 import io.github.xntso.vendroid.VentoyJobOptions
+import io.github.xntso.vendroid.ventoy.VentoyClearMode
 import io.github.xntso.vendroid.getStartJobIntent
 import io.github.xntso.vendroid.massstorage.VendroidUsbMassStorageDevice.Companion.isMassStorageDevice
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
@@ -274,6 +275,7 @@ class ProgressActivity : ActivityBase() {
                         TelemetryTraced("success_screen") {
                             SuccessView(
                                 operation = appState.operation,
+                                clearMode = appState.ventoyOptions.clearMode,
                             )
                         }
                     }
@@ -448,6 +450,8 @@ fun JobInProgressView(
                     when {
                         uiState.operation == Intents.OPERATION_VENTOY_UPDATE ->
                             R.string.update_ventoy_title
+                        uiState.operation == Intents.OPERATION_VENTOY_CLEAR ->
+                            R.string.clear_ventoy
                         uiState.operation == Intents.OPERATION_VENTOY_INSTALL ->
                             R.string.install_ventoy
                         uiState.isVerifying -> R.string.verifying_image
@@ -649,10 +653,10 @@ fun JobInProgressView(
                     ) {
                         Text(
                             text = stringResource(
-                                if (uiState.operation == Intents.OPERATION_VENTOY_UPDATE) {
-                                    R.string.updating_ventoy
-                                } else {
-                                    R.string.installing_ventoy
+                                when (uiState.operation) {
+                                    Intents.OPERATION_VENTOY_UPDATE -> R.string.updating_ventoy
+                                    Intents.OPERATION_VENTOY_CLEAR -> R.string.clearing_ventoy
+                                    else -> R.string.installing_ventoy
                                 },
                             ),
                         )
@@ -874,9 +878,13 @@ fun SuccessViewLayout(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SuccessView(operation: String = Intents.OPERATION_WRITE_IMAGE) {
+fun SuccessView(
+    operation: String = Intents.OPERATION_WRITE_IMAGE,
+    clearMode: VentoyClearMode = VentoyClearMode.FullDriveExFat,
+) {
     val isVentoyOperation = Intents.isVentoyOperation(operation)
     val isVentoyUpdate = operation == Intents.OPERATION_VENTOY_UPDATE
+    val isVentoyClear = operation == Intents.OPERATION_VENTOY_CLEAR
     SuccessViewLayout(
         modifier = Modifier.fillMaxSize(),
         title = {
@@ -885,6 +893,7 @@ fun SuccessView(operation: String = Intents.OPERATION_WRITE_IMAGE) {
                 text = stringResource(
                     when {
                         isVentoyUpdate -> R.string.ventoy_updated_successfully
+                        isVentoyClear -> R.string.ventoy_cleared_successfully
                         isVentoyOperation -> R.string.ventoy_installed_successfully
                         else -> R.string.image_written_successfully
                     },
@@ -949,13 +958,33 @@ fun SuccessView(operation: String = Intents.OPERATION_WRITE_IMAGE) {
             }) {
                 Text(
                     stringResource(
-                        if (isVentoyOperation) R.string.install_ventoy_another_drive
-                        else R.string.write_another_image,
+                        when {
+                            isVentoyClear -> R.string.back_to_start
+                            isVentoyOperation -> R.string.install_ventoy_another_drive
+                            else -> R.string.write_another_image
+                        },
                     )
                 )
             }
         },
-        bottomCard = {},
+        bottomCard = {
+            if (isVentoyClear) {
+                Text(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp)
+                        .appiumTag("ventoyClearedDescription"),
+                    text = stringResource(
+                        when (clearMode) {
+                            VentoyClearMode.FullDriveExFat -> R.string.ventoy_cleared_exfat
+                            VentoyClearMode.Unallocated -> R.string.ventoy_cleared_unallocated
+                        },
+                    ),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        },
     )
 }
 

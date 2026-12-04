@@ -5,10 +5,14 @@ import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import io.github.xntso.vendroid.BuildConfig
 import io.github.xntso.vendroid.Intents
 import io.github.xntso.vendroid.VendroidApplication
+import io.github.xntso.vendroid.VentoyJobOptions
 import io.github.xntso.vendroid.getStartJobIntent
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
+import io.github.xntso.vendroid.ventoy.VentoyClearMode
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -37,6 +41,21 @@ class WorkerServiceOperationTest {
         val intent = startJobIntent().apply { removeExtra(Intents.EXTRA_OPERATION) }
 
         assertRefusedAfterForeground(intent)
+    }
+
+    @Test
+    fun `clear jobs pass the operation check and keep this build's capacity gate`() {
+        // The worker refuses anything isVentoyOperation rejects before any USB access.
+        assertTrue(Intents.isVentoyOperation(Intents.OPERATION_VENTOY_CLEAR))
+
+        for (mode in VentoyClearMode.entries) {
+            val options = workerClearOptions(VentoyJobOptions(label = "DATA", clearMode = mode))
+
+            assertEquals(mode, options.mode)
+            assertEquals("DATA", options.label)
+            // Debug and stable builds refuse drives above 2 TiB, as installation does.
+            assertEquals(BuildConfig.IS_PREVIEW, options.allowLargeDrives)
+        }
     }
 
     /**

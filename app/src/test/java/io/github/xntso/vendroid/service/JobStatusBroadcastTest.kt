@@ -46,6 +46,7 @@ class JobStatusBroadcastTest {
         Intents.OPERATION_WRITE_IMAGE,
         Intents.OPERATION_VENTOY_INSTALL,
         Intents.OPERATION_VENTOY_UPDATE,
+        Intents.OPERATION_VENTOY_CLEAR,
     )
 
     @BeforeEach

@@ -153,6 +153,20 @@
     <string name="the_usb_device_content_does_not_match_the_image" comment="Error message displayed when the verification failed">The USB device content does not match the image</string>
     <string name="ventoy_verification_failed" comment="Error message when the drive returns different Ventoy data than was written; parameter is the byte offset of the first difference">Vendroid wrote Ventoy to the USB drive, but reading it back returned different data at byte %1$d. The drive may be counterfeit, failing, or unable to handle large transfers. Format the drive to use it again. Then try again with Smaller USB transfers turned on in Advanced options, or use another drive.</string>
     <string name="ventoy_clear_verification_failed" comment="Error message when the drive does not read back as cleared after Clear Ventoy">Vendroid cleared the USB drive, but reading it back did not show the expected result. The drive may be counterfeit or failing. Try again, or use another drive.</string>
+    <string name="clear_ventoy" comment="Destructive action on a detected Ventoy drive, and the title while it runs">Clear Ventoy</string>
+    <string name="clear_ventoy_dialog_title">Clear Ventoy from this drive?</string>
+    <string name="clear_ventoy_warning" comment="Parameter is the USB drive name">All data and ISOs on %1$s will be erased. Ventoy and its boot files will be removed, and the drive will no longer boot.</string>
+    <string name="clear_ventoy_choose_result">Choose what remains on the drive:</string>
+    <string name="clear_ventoy_mode_exfat">Format as exFAT</string>
+    <string name="clear_ventoy_mode_exfat_description">One exFAT partition that uses the whole drive. Works on Windows, macOS, Linux, and Android.</string>
+    <string name="clear_ventoy_mode_unallocated">Leave unallocated</string>
+    <string name="clear_ventoy_mode_unallocated_description">No partitions or file system. Format the drive later on another device.</string>
+    <string name="clear_ventoy_confirm" comment="Confirms Clear Ventoy; erases the whole drive">Erase drive</string>
+    <string name="clearing_ventoy" comment="Followed by the USB drive name">Clearing Ventoy from</string>
+    <string name="ventoy_cleared_successfully">Ventoy cleared</string>
+    <string name="ventoy_cleared_exfat">The drive now has one empty exFAT partition that uses all of its space.</string>
+    <string name="ventoy_cleared_unallocated">The drive is now unallocated, with no partition table.</string>
+    <string name="back_to_start">Back to start</string>
     <string name="write_another_image" comment="Displayed in the successful write page, when clicked the app goes back to the initial page">Write another image</string>
     <string name="title_activity_confirm_operation" comment="Title of the screen that displays the summary of the operation about to be performed">Confirm operation</string>
     <string name="no_image_uri_provided" comment="Error message (shown in a toast) when the operation confirmation screen is opened without a source file; the app redirects back to the home page">No image URI provided</string>

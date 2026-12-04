@@ -18,6 +18,22 @@ internal fun isVentoyInstallSelectionSupported(
     }
 }
 
+/**
+ * Clear Ventoy is offered only for a drive the scanner recognized as Ventoy and this build may
+ * maintain. RequiresPreview keeps drives above the capacity gate out of reach, and a forced
+ * reinstall already replaces Ventoy, so neither shows the action. Unknown and newer versions
+ * may still be cleared: clearing never installs an older payload.
+ */
+internal fun isVentoyClearOffered(
+    driveState: VentoyDriveState,
+    hasRecognizedVentoy: Boolean,
+): Boolean = hasRecognizedVentoy && driveState in setOf(
+    VentoyDriveState.UpdateAvailable,
+    VentoyDriveState.ReadyToRepair,
+    VentoyDriveState.NewerVersion,
+    VentoyDriveState.UnknownVersion,
+)
+
 internal fun ventoyMaintenanceState(
     versionRelation: VentoyVersionRelation,
     canRepairMetadata: Boolean,

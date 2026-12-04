@@ -75,6 +75,24 @@ class VentoyInstallPolicyTest {
         }
     }
 
+    @Test
+    fun `Clear Ventoy is offered only for recognized Ventoy drives this build may maintain`() {
+        val offered = setOf(
+            VentoyDriveState.UpdateAvailable,
+            VentoyDriveState.ReadyToRepair,
+            VentoyDriveState.NewerVersion,
+            VentoyDriveState.UnknownVersion,
+        )
+        for (state in VentoyDriveState.entries) {
+            assertEquals(state in offered, isVentoyClearOffered(state, hasRecognizedVentoy = true), "$state")
+            assertFalse(isVentoyClearOffered(state, hasRecognizedVentoy = false), "$state")
+        }
+        // Drives above the capacity gate stay in RequiresPreview, so Clear cannot bypass it.
+        assertFalse(isVentoyClearOffered(VentoyDriveState.RequiresPreview, hasRecognizedVentoy = true))
+        // Force install already replaces Ventoy and shows ReadyToInstall.
+        assertFalse(isVentoyClearOffered(VentoyDriveState.ReadyToInstall, hasRecognizedVentoy = true))
+    }
+
     private companion object {
         const val LIMIT = VentoyDiskLayout.MAX_MBR_DISK_BYTES
     }

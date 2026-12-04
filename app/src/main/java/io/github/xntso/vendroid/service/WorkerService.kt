@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import io.github.xntso.vendroid.Intents
 import io.github.xntso.vendroid.AppLocales
+import io.github.xntso.vendroid.BuildConfig
 import io.github.xntso.vendroid.JobStatusInfo
 import io.github.xntso.vendroid.R
 import io.github.xntso.vendroid.VentoyJobOptions
@@ -58,6 +59,8 @@ import io.github.xntso.vendroid.utils.lateInit
 import io.github.xntso.vendroid.utils.timeoutWatchdog
 import io.github.xntso.vendroid.utils.withHeartbeat
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
+import io.github.xntso.vendroid.ventoy.VentoyCleaner
+import io.github.xntso.vendroid.ventoy.VentoyClearOptions
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
 import io.github.xntso.vendroid.ventoy.VentoyPayload
@@ -90,6 +93,13 @@ private const val PROGRESS_UPDATE_INTERVAL = 1000L
 const val BUFFER_BLOCKS = 4096L
 const val QUEUE_SIZE = 2
 const val IO_TIMEOUT = 10 * 1000L
+
+/**
+ * Clear Ventoy keeps the same large-drive gate as installation, and the cleaner refuses
+ * anything but a recognized Ventoy drive before its first write.
+ */
+internal fun workerClearOptions(options: VentoyJobOptions): VentoyClearOptions =
+    options.toClearOptions(allowLargeDrives = BuildConfig.IS_PREVIEW)
 
 class WorkerService : LifecycleService() {
     private var mLoggedNotificationWarning = false
@@ -472,23 +482,35 @@ class WorkerService : LifecycleService() {
                         ventoyOptions = mVentoyOptions,
                     ).enqueueJobStatus(this@WorkerService)
 
-                    val payload = mVentoyOptions.onlinePayloadVersion?.let { version ->
-                        VentoyPayloadCache(noBackupFilesDir).load(version)
-                    } ?: VentoyPayload.fromAssets(assets)
-                    val installer = VentoyInstaller(payload, scratchDir = cacheDir)
-                    // Payload checks and cache flushes can outlast the UI's progress timeout.
-                    withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
-                        if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
-                            installer.upgrade(
+                    if (mOperation == Intents.OPERATION_VENTOY_CLEAR) {
+                        val options = workerClearOptions(mVentoyOptions)
+                        // Scans, wipes and cache flushes can outlast the UI's progress timeout.
+                        withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
+                            VentoyCleaner().clear(
                                 device = rawBlockDevice,
+                                options = options,
                                 onProgress = ::sendVentoyProgressUpdate,
                             )
-                        } else {
-                            installer.install(
-                                device = rawBlockDevice,
-                                options = mVentoyOptions.toInstallOptions(),
-                                onProgress = ::sendVentoyProgressUpdate,
-                            )
+                        }
+                    } else {
+                        val payload = mVentoyOptions.onlinePayloadVersion?.let { version ->
+                            VentoyPayloadCache(noBackupFilesDir).load(version)
+                        } ?: VentoyPayload.fromAssets(assets)
+                        val installer = VentoyInstaller(payload, scratchDir = cacheDir)
+                        // Payload checks and cache flushes can outlast the UI's progress timeout.
+                        withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
+                            if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
+                                installer.upgrade(
+                                    device = rawBlockDevice,
+                                    onProgress = ::sendVentoyProgressUpdate,
+                                )
+                            } else {
+                                installer.install(
+                                    device = rawBlockDevice,
+                                    options = mVentoyOptions.toInstallOptions(),
+                                    onProgress = ::sendVentoyProgressUpdate,
+                                )
+                            }
                         }
                     }
 
