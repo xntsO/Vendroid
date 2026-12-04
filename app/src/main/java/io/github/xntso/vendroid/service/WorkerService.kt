@@ -38,7 +38,9 @@ import io.github.xntso.vendroid.utils.ProgressStallDetector
 import io.github.xntso.vendroid.utils.TimeoutExpiredException
 import io.github.xntso.vendroid.utils.broadcastReceiver
 import io.github.xntso.vendroid.utils.exception.InitException
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.MissingDeviceException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.NotEnoughSpaceException
 import io.github.xntso.vendroid.utils.exception.OpenFileException
 import io.github.xntso.vendroid.utils.exception.UnknownException
@@ -63,6 +65,7 @@ import io.github.xntso.vendroid.ventoy.VentoyCleaner
 import io.github.xntso.vendroid.ventoy.VentoyClearOptions
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPayload
 import io.github.xntso.vendroid.ventoy.VentoyPayloadCache
 import kotlinx.coroutines.CancellationException
@@ -430,12 +433,18 @@ class WorkerService : LifecycleService() {
             val coroScope = CoroutineScope(Dispatchers.IO)
 
             try {
+                val selectedLun: Int
                 try {
                     Telemetry.debug("Building USB mass storage device", "worker")
                     massStorageDev = mDestDevice.buildDevice(this@WorkerService).apply {
                         init()
                     }
-                    blockDev = massStorageDev.blockDevices[0]!!
+                    val (resolvedLun, resolvedDriver) = selectBlockDeviceForJob(
+                        massStorageDev.blockDevices,
+                        mVentoyOptions,
+                    )
+                    selectedLun = resolvedLun
+                    blockDev = resolvedDriver
                 } catch (e: Exception) {
                     // Breadcrumb only: the wrapped exception below is captured (and
                     // classified/downgraded) at the outer handler — avoid duplicate events.
@@ -468,6 +477,7 @@ class WorkerService : LifecycleService() {
                         blockDev,
                         maxTransferBytes = mVentoyOptions.usbTransferLimitBytes(),
                     )
+                    mVentoyOptions.expectedMediaIdentity?.verifyMatches(rawBlockDevice, selectedLun)
                     imageSize = rawBlockDevice.sizeBytes
 
                     getProgressUpdateIntent(
@@ -482,11 +492,32 @@ class WorkerService : LifecycleService() {
                         ventoyOptions = mVentoyOptions,
                     ).enqueueJobStatus(this@WorkerService)
 
+                    val markMediaMutating = {
+                        mVentoyOptions.expectedMediaIdentity?.let { identity ->
+                            mVentoyOptions = mVentoyOptions.copy(
+                                expectedMediaIdentity = identity.copy(allowZeroedOnRetry = true),
+                            )
+                        }
+                    }
+                    val refreshMediaIdentity = {
+                        if (mVentoyOptions.expectedMediaIdentity != null) {
+                            runCatching { VentoyMediaIdentity.capture(rawBlockDevice, selectedLun) }
+                                .getOrNull()
+                                ?.let { updated ->
+                                    mVentoyOptions = mVentoyOptions.copy(expectedMediaIdentity = updated)
+                                }
+                        }
+                    }
+
                     if (mOperation == Intents.OPERATION_VENTOY_CLEAR) {
                         val options = workerClearOptions(mVentoyOptions)
+                        val cleaner = VentoyCleaner(
+                            onMediaMutating = markMediaMutating,
+                            onMediaMutated = refreshMediaIdentity,
+                        )
                         // Scans, wipes and cache flushes can outlast the UI's progress timeout.
                         withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
-                            VentoyCleaner().clear(
+                            cleaner.clear(
                                 device = rawBlockDevice,
                                 options = options,
                                 onProgress = ::sendVentoyProgressUpdate,
@@ -496,7 +527,12 @@ class WorkerService : LifecycleService() {
                         val payload = mVentoyOptions.onlinePayloadVersion?.let { version ->
                             VentoyPayloadCache(noBackupFilesDir).load(version)
                         } ?: VentoyPayload.fromAssets(assets)
-                        val installer = VentoyInstaller(payload, scratchDir = cacheDir)
+                        val installer = VentoyInstaller(
+                            payload = payload,
+                            scratchDir = cacheDir,
+                            onMediaMutating = markMediaMutating,
+                            onMediaMutated = refreshMediaIdentity,
+                        )
                         // Payload checks and cache flushes can outlast the UI's progress timeout.
                         withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                             if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
@@ -797,6 +833,22 @@ class WorkerService : LifecycleService() {
             }
         }
     }
+}
+
+internal fun selectBlockDeviceForJob(
+    blockDevices: Map<Int, BlockDeviceDriver>,
+    options: VentoyJobOptions,
+): Pair<Int, BlockDeviceDriver> {
+    if (blockDevices.isEmpty()) {
+        throw NoMediaInsertedException()
+    }
+    val driver = blockDevices[options.targetLun]
+        ?: if (options.expectedMediaIdentity != null) {
+            throw MediaChangedException()
+        } else {
+            throw NoMediaInsertedException()
+        }
+    return options.targetLun to driver
 }
 
 object WorkerServiceFlowImpl {

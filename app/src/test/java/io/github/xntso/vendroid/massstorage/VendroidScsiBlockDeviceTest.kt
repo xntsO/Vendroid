@@ -2,6 +2,7 @@ package io.github.xntso.vendroid.massstorage
 
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
+import me.jahnen.libaums.core.driver.scsi.commands.sense.DataProtect
 import me.jahnen.libaums.core.driver.scsi.commands.sense.IllegalCommand
 import me.jahnen.libaums.core.driver.scsi.commands.sense.MediumError
 import me.jahnen.libaums.core.driver.scsi.commands.sense.UnitAttention
@@ -357,6 +358,39 @@ class VendroidScsiBlockDeviceTest {
     }
 
     @Test
+    fun `non-direct-access peripheral device type throws UnsupportedLunDeviceException`() {
+        val usb = FakeUsbCommunication(4095).apply {
+            inquiryPeripheralByte = 0x05 // CD/DVD peripheral device type.
+        }
+        val device = VendroidScsiBlockDevice(usb, TEST_LUN)
+
+        val error = assertThrows<UnsupportedLunDeviceException> { device.init() }
+
+        assertEquals(0, error.peripheralQualifier)
+        assertEquals(0x05, error.peripheralDeviceType)
+        assertEquals(listOf(0x12), usb.commands.map { it.opcode })
+    }
+
+    @Test
+    fun `write against write-protected medium throws DataProtect without replaying`() {
+        val usb = FakeUsbCommunication(4095)
+        val device = initialized(usb)
+        usb.fault = Fault.COMMAND_FAILED
+        usb.faultOpcode = 0x2a
+        usb.faultsRemaining = 1
+        usb.senseKey = 7 // DATA PROTECT.
+        usb.senseAsc = 0x27 // Write protected.
+        val commandsBeforeWrite = usb.commands.size
+
+        val error = assertThrows<DataProtect> { device.write(0, ByteBuffer.wrap(pattern(512, 17))) }
+
+        assertEquals(7, error.senseKey.toInt())
+        assertEquals(0x27, error.additionalSenseCode.toInt())
+        assertEquals(listOf(0x2a, 0x03), usb.commands.drop(commandsBeforeWrite).map { it.opcode })
+        assertEquals(0, usb.resetCount)
+    }
+
+    @Test
     fun `cache synchronization covers the whole medium with a ten byte command`() {
         val usb = FakeUsbCommunication(THREE_TIB_BLOCKS - 1)
         val device = initialized(usb)
@@ -567,6 +601,7 @@ class VendroidScsiBlockDeviceTest {
         var fault: Fault? = null
         var faultOpcode: Int? = null
         var faultsRemaining = Int.MAX_VALUE
+        var inquiryPeripheralByte: Byte = 0
         var senseAdditionalLength: Byte = 10
         var senseKey: Byte = 3
         var senseAsc: Byte = 0x11
@@ -741,6 +776,7 @@ class VendroidScsiBlockDeviceTest {
 
         private fun response(command: WireCommand): ByteArray = when (command.opcode) {
             0x12 -> ByteArray(36).apply {
+                this[0] = inquiryPeripheralByte
                 this[2] = 6 // SPC version; direct-access peripheral in byte zero.
                 this[3] = 2
                 this[4] = 31

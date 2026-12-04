@@ -16,6 +16,8 @@ class VentoyInstaller(
     private val scanner: VentoyDiskScanner = VentoyDiskScanner(),
     private val random: SecureRandom = SecureRandom(),
     private val scratchDir: File? = null,
+    private val onMediaMutating: () -> Unit = {},
+    private val onMediaMutated: () -> Unit = {},
 ) {
     fun plan(
         device: RawBlockDevice,
@@ -47,10 +49,12 @@ class VentoyInstaller(
         }
         prepareWritableImages(plan).use { prepared ->
             onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
+            onMediaMutating()
             zeroInstallAreas(device)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
             writePartitionLayout(device, plan)
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
@@ -137,6 +141,7 @@ class VentoyInstaller(
                 preservedVentoyUuid = preservedUuid,
                 preservedDiskSignature = preservedDiskSignature,
             )
+            onMediaMutated()
             device.flush()
             onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
             verifyGpt(device, plan)
@@ -167,6 +172,7 @@ class VentoyInstaller(
                     preservedDiskSignature = preservedDiskSignature,
                 )
             }
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress, preserveTail = true)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))

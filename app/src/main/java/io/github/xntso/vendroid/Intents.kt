@@ -13,6 +13,7 @@ import io.github.xntso.vendroid.ventoy.VentoyClearMode
 import io.github.xntso.vendroid.ventoy.VentoyClearOptions
 import io.github.xntso.vendroid.ventoy.VentoyClusterSize
 import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
@@ -53,6 +54,10 @@ data class VentoyJobOptions(
     val smallUsbTransfers: Boolean = false,
     /** What Clear Ventoy leaves on the drive; only read by [Intents.OPERATION_VENTOY_CLEAR]. */
     val clearMode: VentoyClearMode = VentoyClearMode.FullDriveExFat,
+    /** Selected logical unit on a multi-slot USB card reader (defaults to LUN 0). */
+    val targetLun: Int = 0,
+    /** Snapshot of the scanned medium verified before the worker writes to the selected LUN. */
+    val expectedMediaIdentity: VentoyMediaIdentity? = null,
 ) : Parcelable {
     fun usbTransferLimitBytes(): Int? = if (smallUsbTransfers) SMALL_USB_TRANSFER_BYTES else null
 
