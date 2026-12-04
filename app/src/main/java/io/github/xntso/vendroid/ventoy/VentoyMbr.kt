@@ -93,6 +93,32 @@ internal object VentoyMbr {
         return mbr
     }
 
+    /**
+     * A plain MBR with one inactive partition and no boot code, Ventoy UUID, or GRUB patches.
+     * Also builds a GPT protective MBR when [type] is 0xEE.
+     */
+    fun buildSinglePartition(
+        type: Int,
+        startSector: Long,
+        sectorCount: Long,
+        diskSignature: ByteArray = ByteArray(4),
+    ): ByteArray {
+        require(diskSignature.size == 4) { "Disk signature must be 4 bytes" }
+        require(sectorCount > 0) { "Partition must contain at least one sector" }
+        val mbr = ByteArray(VentoyDiskLayout.SECTOR_SIZE)
+        diskSignature.copyInto(mbr, VentoyDiskLayout.DISK_SIGNATURE_OFFSET)
+        writePartitionEntry(
+            mbr = mbr,
+            index = 0,
+            active = 0,
+            type = type,
+            startSector = startSector,
+            sectorCount = sectorCount,
+        )
+        writeBootSignature(mbr)
+        return mbr
+    }
+
     fun parse(mbr: ByteArray): List<MbrPartitionEntry> {
         require(mbr.size >= VentoyDiskLayout.SECTOR_SIZE) { "MBR must be 512 bytes" }
         return (0 until 4).map { index ->
