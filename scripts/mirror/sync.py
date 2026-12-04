@@ -478,7 +478,9 @@ def publish_sources(transport, token: str, version: str, lock: dict, *, github_t
         try:
             # The tree must come from the tagged commit and ship the BusyBox binaries whose
             # upstream releases are pinned. Otherwise the BusyBox source below would not match.
-            inspect_ventoy_tree(path, version, commit, busybox)
+            # Newer upstream releases may drop non-BusyBox helpers listed in the bundled lock's
+            # other_tools (such as prebuilt vtchmod* binaries once built from source).
+            inspect_ventoy_tree(path, version, commit, busybox, require_other_tools=False)
         except LicenseCheckError as error:
             raise MirrorSyncError(f"Ventoy {version} source was not accepted: {error}") from error
         except (tarfile.TarError, EOFError, OSError) as error:

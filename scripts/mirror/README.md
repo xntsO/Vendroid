@@ -116,9 +116,9 @@ Fixtures cover published checksums, conflicting metadata, duplicate JSON fields,
 size limits, corrupt and truncated byte streams, redirect allowlists, credential
 isolation, acknowledgement failures, readback ordering, monotonic manifests,
 temporary-file cleanup, and redacted error handling. Source fixtures cover the tag
-commit check, changed and unidentified BusyBox binaries, wrong BusyBox bytes, reuse
-of stored archives, the source-before-release order, and missing or resized
-listed archives. Run these in Actions;
+commit check, changed and unidentified BusyBox binaries, removed non-BusyBox
+helpers, wrong BusyBox bytes, reuse of stored archives, the
+source-before-release order, and missing or resized listed archives. Run these in Actions;
 workstation app builds and tests remain prohibited by project instructions.
 
 Sources: [GitHub release assets](https://docs.github.com/en/rest/releases/assets),

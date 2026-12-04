@@ -42,7 +42,9 @@ LOCK = {"busybox": {
 
 def source_tree(*, version="1.1.17", commit=COMMIT, binary=BUSYBOX_BINARY, extra=None):
     """A generated source archive: GitHub records the commit in a pax header."""
-    files = {"README.md": b"Ventoy", BINARY_PATH: binary, **(extra or {})}
+    files = {"README.md": b"Ventoy", **(extra or {})}
+    if binary is not None:
+        files[BINARY_PATH] = binary
     buffer = io.BytesIO()
     with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as compressed, \
             tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT,
@@ -146,11 +148,11 @@ def flow(*, version="1.1.17", has_release=False, has_source=False, has_busybox=F
     return dict(steps)
 
 
-def run(steps, **options):
+def run(steps, *, lock=LOCK, **options):
     """Run one sync and return its proof with each request under the name of its step."""
     transport = Transport(steps.values())
     try:
-        proof = sync_mirror(transport, TOKEN, lock=LOCK, **options)
+        proof = sync_mirror(transport, TOKEN, lock=lock, **options)
     finally:
         transport.named = dict(zip(steps, transport.calls))
     return proof, transport
@@ -289,11 +291,25 @@ class MirrorSyncTest(unittest.TestCase):
         self.assertFalse(any("busybox.net" in call["url"] for call in transport.calls))
         self.assertEqual("HEAD", transport.named["busybox-stored"]["method"])
 
+    def test_removed_non_busybox_tools_in_a_newer_tree_do_not_block_mirror_sync(self):
+        lock = {"busybox": {**LOCK["busybox"], "other_tools": [
+            "IMG/cpio_x86/ventoy/busybox/vtchmod64",
+            "IMG/cpio_x86/ventoy/busybox/xzminidec64",
+        ]}}
+        tree = source_tree(extra={"IMG/cpio_x86/ventoy/busybox/xzminidec64": b"xzminidec helper"})
+        steps = flow(tree=tree)
+        proof, transport = run(steps, lock=lock)
+        self.assertEqual(("published", "published"), (proof["status"], proof["sourceStatus"]))
+        self.assertEqual(plain(source_manifest(tree=tree)), proof["source"])
+        self.assertEqual(list(steps), list(transport.named))
+
     def test_source_that_does_not_match_the_tag_or_the_pinned_busybox_is_never_uploaded(self):
         cases = {
             "another commit": ({"source-download": Response(source_tree(commit="d" * 40))}, "pinned commit"),
             "another version": ({"source-download": Response(source_tree(version="1.1.16"))}, "unexpected root"),
             "rebuilt busybox": ({"source-download": Response(source_tree(binary=b"another BusyBox release"))},
+                                "identify its BusyBox version again"),
+            "removed busybox": ({"source-download": Response(source_tree(binary=None))},
                                 "identify its BusyBox version again"),
             "unidentified busybox": ({"source-download": Response(source_tree(
                 extra={"IMG/cpio_arm64/ventoy/busybox/busyboxaa64.xz": b"new"}))}, "Unidentified files"),
