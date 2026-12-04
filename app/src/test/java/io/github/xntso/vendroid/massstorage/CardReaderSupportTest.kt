@@ -15,6 +15,7 @@ import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.WriteProtectedException
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
+import io.github.xntso.vendroid.ventoy.IdentityTrackingRawBlockDevice
 import io.github.xntso.vendroid.ventoy.RawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
 import io.github.xntso.vendroid.ventoy.VentoyInstaller
@@ -344,13 +345,62 @@ class CardReaderSupportTest {
         }
 
         // Reconnecting the exact same drive after the mid-core.img failure must still match.
-        expectedIdentity.verifyMatches(backing, lun = 0)
+        expectedIdentity.verifyMatches(backing, actualLun = 0)
 
         // A different card inserted into the same slot must still be rejected.
         val swappedCard = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(diskBytes, 512))
         swappedCard.write(0, ByteArray(512) { 0x77 })
         assertThrows<MediaChangedException> {
-            expectedIdentity.verifyMatches(swappedCard, lun = 0)
+            expectedIdentity.verifyMatches(swappedCard, actualLun = 0)
+        }
+    }
+
+    @Test
+    fun `GPT install refreshes retry identity after backup GPT header write before primary header`() {
+        val diskBytes = 40L * 1024 * 1024
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(diskBytes, 512))
+        backing.write(0, ByteArray(512) { 0x44 })
+        var expectedIdentity = VentoyMediaIdentity.capture(backing, lun = 0)
+        var backupHeaderWritten = false
+
+        // Fail when writing the primary GPT header (offset 512) AFTER the backup GPT header at the
+        // tail has already been written.
+        val failingDevice = object : RawBlockDevice by backing {
+            override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+                if (offset == diskBytes - 512L && length == 512 && source.copyOfRange(sourceOffset, sourceOffset + 8).decodeToString() == "EFI PART") {
+                    backing.write(offset, source, sourceOffset, length)
+                    backupHeaderWritten = true
+                    return
+                }
+                if (backupHeaderWritten && offset == 512L) {
+                    throw IOException("Simulated disconnect after backup GPT header write")
+                }
+                backing.write(offset, source, sourceOffset, length)
+            }
+        }
+        val tracked = IdentityTrackingRawBlockDevice(
+            delegate = failingDevice,
+            onZeroingSampledSector = { expectedIdentity = expectedIdentity.copy(allowZeroedOnRetry = true) },
+            onSampledSectorWritten = { expectedIdentity = VentoyMediaIdentity.capture(backing, lun = 0) },
+        )
+        val installer = VentoyInstaller(payload = minimalInstallerPayload())
+
+        assertThrows<IOException> {
+            installer.install(
+                device = tracked,
+                options = VentoyInstallOptions(forceInstall = true, partitionStyle = VentoyPartitionStyle.Gpt),
+            )
+        }
+        assertTrue(backupHeaderWritten)
+
+        // Reconnecting the exact same drive after the backup-GPT-only write must still match.
+        expectedIdentity.verifyMatches(backing, actualLun = 0)
+
+        // A swapped card must still be rejected.
+        val swappedCard = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(diskBytes, 512))
+        swappedCard.write(0, ByteArray(512) { 0x88.toByte() })
+        assertThrows<MediaChangedException> {
+            expectedIdentity.verifyMatches(swappedCard, actualLun = 0)
         }
     }
 

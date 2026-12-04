@@ -61,6 +61,7 @@ import io.github.xntso.vendroid.utils.lateInit
 import io.github.xntso.vendroid.utils.timeoutWatchdog
 import io.github.xntso.vendroid.utils.withHeartbeat
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
+import io.github.xntso.vendroid.ventoy.IdentityTrackingRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyCleaner
 import io.github.xntso.vendroid.ventoy.VentoyClearOptions
 import io.github.xntso.vendroid.ventoy.VentoyInstallProgress
@@ -509,6 +510,12 @@ class WorkerService : LifecycleService() {
                         }
                     }
 
+                    val trackedDevice = IdentityTrackingRawBlockDevice(
+                        delegate = rawBlockDevice,
+                        onZeroingSampledSector = markMediaMutating,
+                        onSampledSectorWritten = refreshMediaIdentity,
+                    )
+
                     if (mOperation == Intents.OPERATION_VENTOY_CLEAR) {
                         val options = workerClearOptions(mVentoyOptions)
                         val cleaner = VentoyCleaner(
@@ -518,7 +525,7 @@ class WorkerService : LifecycleService() {
                         // Scans, wipes and cache flushes can outlast the UI's progress timeout.
                         withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                             cleaner.clear(
-                                device = rawBlockDevice,
+                                device = trackedDevice,
                                 options = options,
                                 onProgress = ::sendVentoyProgressUpdate,
                             )
@@ -537,12 +544,12 @@ class WorkerService : LifecycleService() {
                         withHeartbeat(VENTOY_HEARTBEAT_MILLIS, ::resendVentoyProgress) {
                             if (mOperation == Intents.OPERATION_VENTOY_UPDATE) {
                                 installer.upgrade(
-                                    device = rawBlockDevice,
+                                    device = trackedDevice,
                                     onProgress = ::sendVentoyProgressUpdate,
                                 )
                             } else {
                                 installer.install(
-                                    device = rawBlockDevice,
+                                    device = trackedDevice,
                                     options = mVentoyOptions.toInstallOptions(),
                                     onProgress = ::sendVentoyProgressUpdate,
                                 )

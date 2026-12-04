@@ -113,3 +113,40 @@ data class VentoyLogicalUnit(
     val sizeBytes: Long,
     val blockSize: Int,
 )
+
+/**
+ * Wraps a [RawBlockDevice] so every write that touches any sector sampled by [VentoyMediaIdentity]
+ * (LBA 0, LBA 1, or the final sector) keeps the job's retry identity in sync, including individual
+ * backup/primary GPT header writes, protective MBR writes, MBR core LBA 1 writes, and zero wipes.
+ */
+internal class IdentityTrackingRawBlockDevice(
+    private val delegate: RawBlockDevice,
+    private val onZeroingSampledSector: () -> Unit,
+    private val onSampledSectorWritten: () -> Unit,
+) : RawBlockDevice by delegate {
+    override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+        val touchesSampled = length > 0 && touchesSampledSector(offset, length)
+        if (touchesSampled && isAllZeros(source, sourceOffset, length)) {
+            onZeroingSampledSector()
+        }
+        delegate.write(offset, source, sourceOffset, length)
+        if (touchesSampled) {
+            onSampledSectorWritten()
+        }
+    }
+
+    private fun touchesSampledSector(offset: Long, length: Int): Boolean {
+        val end = offset + length
+        val headEnd = minOf(2L * VentoyDiskLayout.SECTOR_SIZE, sizeBytes)
+        if (offset < headEnd) return true
+        val tailStart = maxOf(0L, sizeBytes - VentoyDiskLayout.SECTOR_SIZE)
+        return end > tailStart
+    }
+
+    private fun isAllZeros(source: ByteArray, sourceOffset: Int, length: Int): Boolean {
+        for (index in sourceOffset until sourceOffset + length) {
+            if (source[index].toInt() != 0) return false
+        }
+        return true
+    }
+}
