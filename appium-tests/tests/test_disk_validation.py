@@ -6,6 +6,7 @@ Run from appium-tests. Fixtures encode disk structures directly, independently
 of the Android formatter and partition writer.
 """
 
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -144,7 +146,16 @@ def make_image(path, style="gpt"):
     put(path, 0, mbr)
     if style == "gpt":
         write_gpt(path)
+    write_exfat_volume(path)
+    return path
+
+
+def write_exfat_volume(path, length=DATA_LENGTH):
+    """Write the fixture exFAT volume at DATA_START, sized to its partition."""
     region = exfat_region()
+    if length != DATA_LENGTH:
+        struct.pack_into("<Q", region, 72, length)
+        checksum_region(region)
     put(path, DATA_START * SECTOR, region)
     put(path, (DATA_START + 12) * SECTOR, region)
     fat = bytearray(8 * SECTOR)
@@ -658,6 +669,325 @@ class PayloadSeedTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "backup GPT header CRC"):
                 dv.seed_payload(self.image, self.archive, "gpt")
             archive_open.assert_not_called()
+
+
+MIB_SECTORS = 2048
+CLEARED_GPT_END = TOTAL - 34
+
+
+def cleared_gpt_table(start=DATA_START, end=CLEARED_GPT_END, name="Basic data partition", attrs=0):
+    table = bytearray(16384)
+    table[0:16] = BASIC_GUID
+    table[16:32] = uuid.UUID(int=99).bytes_le
+    struct.pack_into("<QQQ", table, 32, start, end, attrs)
+    encoded = name.encode("utf-16le")
+    table[56:56 + len(encoded)] = encoded
+    return table
+
+
+def make_cleared_exfat_image(path, style="mbr"):
+    """Encode what Clear Ventoy's exFAT mode writes, independently of the app."""
+    with path.open("wb") as disk:
+        disk.truncate(TOTAL * SECTOR)
+    mbr = bytearray(SECTOR)
+    mbr[440:444] = b"\x9a\xbc\xde\xf0"
+    mbr[510:512] = b"\x55\xaa"
+    if style == "gpt":
+        struct.pack_into("<B3xB3xII", mbr, 446, 0, 0xEE, 1, TOTAL - 1)
+        put(path, 0, mbr)
+        write_gpt(path, primary=cleared_gpt_table())
+        length = CLEARED_GPT_END - DATA_START + 1
+    else:
+        length = TOTAL - DATA_START
+        struct.pack_into("<B3xB3xII", mbr, 446, 0, 0x07, DATA_START, length)
+        put(path, 0, mbr)
+    return write_exfat_volume(path, length)
+
+
+def blank_cleared_regions(path, efi_start=EFI_START, efi_length=EFI_LENGTH):
+    """Zero what Clear Ventoy's unallocated mode wipes on a fixture Ventoy image."""
+    for start, length in ((0, 2 * MIB_SECTORS), (TOTAL - 2 * MIB_SECTORS, 2 * MIB_SECTORS),
+                          (efi_start, MIB_SECTORS), (efi_start + efi_length - MIB_SECTORS, MIB_SECTORS)):
+        put(path, start * SECTOR, bytes(length * SECTOR))
+    return path
+
+
+class ClearedExFatInspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.image = Path(self.temp.name) / "cleared.img"
+
+    def assert_invalid(self, message):
+        with self.assertRaisesRegex(ValueError, message):
+            dv.inspect_cleared_exfat(self.image)
+
+    def test_full_drive_exfat_passes_for_both_styles(self):
+        for style, end in (("mbr", TOTAL - 1), ("gpt", CLEARED_GPT_END)):
+            with self.subTest(style=style):
+                make_cleared_exfat_image(self.image, style)
+                result = dv.inspect_cleared_exfat(self.image)
+                self.assertEqual(json.loads(json.dumps(result)), result)
+                self.assertEqual(result["style"], style)
+                self.assertEqual(result["partition"]["start_lba"], DATA_START)
+                self.assertEqual(result["partition"]["end_lba"], end)
+                self.assertEqual(result["exfat"]["partition_offset_lba"], DATA_START)
+                self.assertEqual(result["exfat"]["volume_length_sectors"], end - DATA_START + 1)
+                self.assertEqual(result["exfat"]["label"], LABEL)
+                self.assertEqual(result["mbr_disk_signature"], "9abcdef0")
+                self.assertEqual(result["gpt"] is not None, style == "gpt")
+
+    def test_installed_ventoy_is_not_a_cleared_drive(self):
+        for style in ("mbr", "gpt"):
+            with self.subTest(style=style):
+                make_image(self.image, style)
+                # The Ventoy UUID lives in the MBR boot-code area.
+                self.assert_invalid("boot code")
+                put(self.image, 384, bytes(16))
+                self.assert_invalid("exactly one partition")
+
+    def test_ventoy_boot_code_and_core_remnants_are_rejected(self):
+        for style in ("mbr", "gpt"):
+            with self.subTest(style=style, remnant="boot.img"):
+                make_cleared_exfat_image(self.image, style)
+                put(self.image, 0, b"\xeb\x63\x90")
+                self.assert_invalid("boot code")
+            with self.subTest(style=style, remnant="core.img"):
+                make_cleared_exfat_image(self.image, style)
+                put(self.image, (MIB_SECTORS - 1) * SECTOR, b"C")
+                self.assert_invalid("boot data remains")
+
+    def test_mbr_result_rejects_stale_backup_gpt(self):
+        make_cleared_exfat_image(self.image, "mbr")
+        put(self.image, (TOTAL - 1) * SECTOR, b"EFI PART")
+        self.assert_invalid("Stale GPT")
+        make_cleared_exfat_image(self.image, "mbr")
+        put(self.image, (TOTAL - 33) * SECTOR + 7, b"\x01")
+        self.assert_invalid("Stale GPT")
+
+    def test_mbr_partition_must_be_one_inactive_exfat_entry_from_1_mib(self):
+        for offset, data, error in ((446, b"\x80", "inactive"), (450, b"\xef", "0x07"),
+                                    (454, struct.pack("<I", 4096), "span"),
+                                    (458, struct.pack("<I", TOTAL - DATA_START - 8), "span"),
+                                    (462, struct.pack("<B3xB3xII", 0, 0xEF, 100, 100), "exactly one")):
+            with self.subTest(offset=offset):
+                make_cleared_exfat_image(self.image, "mbr")
+                put(self.image, offset, data)
+                self.assert_invalid(error)
+
+    def test_gpt_partition_must_be_one_plain_basic_data_entry(self):
+        cases = ((cleared_gpt_table(name="VTOYEFI"), "basic data"),
+                 (cleared_gpt_table(attrs=1 << 63), "basic data"),
+                 (cleared_gpt_table(start=4096), "span"),
+                 (cleared_gpt_table(end=CLEARED_GPT_END - 8), "span"))
+        for table, error in cases:
+            with self.subTest(error=error):
+                make_cleared_exfat_image(self.image, "gpt")
+                write_gpt(self.image, primary=table)
+                self.assert_invalid(error)
+        make_cleared_exfat_image(self.image, "gpt")
+        table = cleared_gpt_table()
+        table[128:256] = gpt_table()[128:256]
+        write_gpt(self.image, primary=table)
+        self.assert_invalid("exactly one partition")
+
+    def test_both_gpt_copies_are_checked(self):
+        for name, lba in (("primary", 1), ("backup", TOTAL - 1)):
+            with self.subTest(copy=name):
+                make_cleared_exfat_image(self.image, "gpt")
+                byte = take(self.image, lba * SECTOR + 16, 1)[0]
+                put(self.image, lba * SECTOR + 16, bytes([byte ^ 1]))
+                self.assert_invalid(f"{name} GPT header CRC")
+        make_cleared_exfat_image(self.image, "gpt")
+        write_gpt(self.image, backup=cleared_gpt_table(end=CLEARED_GPT_END - 8))
+        self.assert_invalid("tables disagree")
+
+    def test_protective_mbr_must_cover_the_disk(self):
+        make_cleared_exfat_image(self.image, "gpt")
+        put(self.image, 458, struct.pack("<I", TOTAL - 2))
+        self.assert_invalid("protective MBR")
+
+    def test_exfat_volume_must_fill_the_partition(self):
+        make_cleared_exfat_image(self.image, "mbr")
+        write_exfat_volume(self.image)
+        self.assert_invalid("geometry differs")
+        make_cleared_exfat_image(self.image, "mbr")
+        put(self.image, DATA_START * SECTOR + 3, b"NTFS    ")
+        self.assert_invalid("exFAT boot signature")
+
+
+class ClearedExFatMountTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.image = Path(self.temp.name) / "cleared.img"
+        self.volume = Path(self.temp.name) / "volume"
+        self.volume.mkdir()
+        self.mounts = []
+        self.lose_writes = False
+
+    @contextmanager
+    def fake_mount(self, path, select_partition, writable):
+        """Stand in for losetup, fsck and exfat-fuse; one directory is the volume."""
+        with dv._open_image(path) as (disk, size):
+            partition = select_partition(disk, size)
+        self.mounts.append((writable, partition["start_lba"], partition["sector_count"]))
+        if not writable and self.lose_writes:
+            root = Path(self.temp.name) / "fresh"
+            root.mkdir()
+            yield root
+        else:
+            yield self.volume
+
+    def test_writes_then_reads_back_through_a_second_read_only_mount(self):
+        for style, count in (("mbr", TOTAL - DATA_START), ("gpt", CLEARED_GPT_END - DATA_START + 1)):
+            with self.subTest(style=style):
+                make_cleared_exfat_image(self.image, style)
+                self.mounts.clear()
+                shutil.rmtree(self.volume)
+                self.volume.mkdir()
+                with mock.patch.object(dv, "_mounted_partition", self.fake_mount):
+                    result = dv.verify_cleared_exfat(self.image, expected_label=LABEL)
+                self.assertEqual([(True, DATA_START, count), (False, DATA_START, count)], self.mounts)
+                self.assertEqual(result["style"], style)
+                self.assertIn("vendroid-preservation/pattern.bin", result["round_trip_files"])
+                self.assertTrue((self.volume / "vendroid-preservation" / "readme.txt").is_file())
+
+    def test_lost_writes_fail_the_read_back(self):
+        make_cleared_exfat_image(self.image)
+        self.lose_writes = True
+        with mock.patch.object(dv, "_mounted_partition", self.fake_mount):
+            with self.assertRaises(FileNotFoundError):
+                dv.verify_cleared_exfat(self.image)
+
+    def test_layout_and_label_are_checked_before_mounting(self):
+        make_cleared_exfat_image(self.image)
+        with mock.patch.object(dv, "_mounted_partition", self.fake_mount):
+            with self.assertRaisesRegex(ValueError, "label"):
+                dv.verify_cleared_exfat(self.image, expected_label="Ventoy")
+            make_image(self.image, "mbr")
+            with self.assertRaisesRegex(ValueError, "boot code"):
+                dv.verify_cleared_exfat(self.image)
+        self.assertEqual([], self.mounts)
+
+    def test_real_mount_helper_checks_the_cleared_partition_bounds(self):
+        make_cleared_exfat_image(self.image, "gpt")
+        calls = []
+
+        def run_command(command, **kwargs):
+            calls.append(command)
+            if "fsck.exfat" in command:
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(command, 0, stdout="/dev/loop7\n")
+
+        with mock.patch.object(dv.sys, "platform", "linux"), \
+                mock.patch.object(dv.os, "getuid", return_value=1001, create=True), \
+                mock.patch.object(dv.os, "getgid", return_value=1002, create=True), \
+                mock.patch.object(dv, "_wait_for_detach"), \
+                mock.patch.object(dv.subprocess, "run", side_effect=run_command):
+            with dv._mounted_partition(
+                    self.image, lambda disk, size: dv._cleared_exfat_layout(disk, size)["partition"],
+                    writable=False):
+                pass
+        setup = calls[0]
+        self.assertEqual(setup[setup.index("--offset") + 1], str(DATA_START * SECTOR))
+        self.assertEqual(setup[setup.index("--sizelimit") + 1],
+                         str((CLEARED_GPT_END - DATA_START + 1) * SECTOR))
+        self.assertEqual(calls[1], ["sudo", "-n", "fsck.exfat", "-n", "/dev/loop7"])
+
+
+class ClearedUnallocatedTests(unittest.TestCase):
+    NO_TABLE = "sfdisk: /proc/1/fd/3: does not contain a recognized partition table\n"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.image = Path(self.temp.name) / "blank.img"
+        self.calls = []
+        self.sfdisk = subprocess.CompletedProcess([], 1, stdout="", stderr=self.NO_TABLE)
+        self.blkid = subprocess.CompletedProcess([], 2, stdout="", stderr="")
+        self.enterContext(mock.patch.object(dv.sys, "platform", "linux"))
+        self.enterContext(mock.patch.object(dv.subprocess, "run", side_effect=self.run_command))
+
+    def run_command(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        return self.sfdisk if command[0] == "sfdisk" else self.blkid
+
+    def cleared(self, style):
+        """A Ventoy fixture with only the cleared regions zeroed, as the app leaves it."""
+        make_image(self.image, style)
+        snapshot = dv.inspect_image(self.image, style)
+        blank_cleared_regions(self.image)
+        return snapshot
+
+    def assert_invalid(self, message, previous=None):
+        with self.assertRaisesRegex(ValueError, message):
+            dv.verify_cleared_unallocated(self.image, previous)
+
+    def test_cleared_ventoy_images_pass_with_independent_probes(self):
+        for style in ("mbr", "gpt"):
+            with self.subTest(style=style):
+                self.calls.clear()
+                snapshot = self.cleared(style)
+                result = dv.verify_cleared_unallocated(self.image, snapshot)
+                self.assertEqual(json.loads(json.dumps(result)), result)
+                self.assertTrue(result["checked_old_vtoyefi"])
+                (sfdisk, sfdisk_options), (blkid, blkid_options) = self.calls
+                self.assertEqual(sfdisk[:2], ["sfdisk", "--dump"])
+                self.assertEqual(blkid[:4], ["blkid", "--probe", "--output", "export"])
+                for command, options in self.calls:
+                    self.assertNotIn("sudo", command)
+                    self.assertRegex(command[-1], r"^/proc/[0-9]+/fd/[0-9]+$")
+                    self.assertEqual(options["env"]["LC_ALL"], "C")
+
+    def test_installed_ventoy_is_rejected_before_probing(self):
+        make_image(self.image, "mbr")
+        self.assert_invalid("boot signature remains")
+        self.assertEqual([], self.calls)
+
+    def test_partition_table_remnants_are_rejected(self):
+        for offset, data, error in ((510, b"\x55\xaa", "boot signature remains"),
+                                    (SECTOR, b"EFI PART", "Primary GPT"),
+                                    ((TOTAL - 1) * SECTOR, b"EFI PART", "Backup GPT"),
+                                    (DATA_START * SECTOR + 3, b"EXFAT   ", "first 2 MiB"),
+                                    ((TOTAL - 33) * SECTOR, b"\x01", "last 2 MiB")):
+            with self.subTest(error=error):
+                self.cleared("gpt")
+                put(self.image, offset, data)
+                self.assert_invalid(error)
+                self.assertEqual([], self.calls)
+
+    def test_old_vtoyefi_remnants_are_rejected_when_the_layout_is_known(self):
+        for offset in (EFI_START, EFI_START + EFI_LENGTH - 1):
+            with self.subTest(offset=offset):
+                snapshot = self.cleared("mbr")
+                put(self.image, offset * SECTOR, b"\xeb")
+                self.assert_invalid("old VTOYEFI", snapshot)
+                # Without the earlier layout the verifier cannot locate VTOYEFI.
+                self.assertFalse(dv.verify_cleared_unallocated(self.image)["checked_old_vtoyefi"])
+
+    def test_snapshot_of_another_image_is_refused(self):
+        snapshot = self.cleared("mbr")
+        snapshot["size_bytes"] += SECTOR
+        self.assert_invalid("different image size", snapshot)
+
+    def test_probe_findings_fail_verification(self):
+        self.cleared("mbr")
+        self.sfdisk = subprocess.CompletedProcess([], 0, stdout="label: dos\n", stderr="")
+        self.assert_invalid("sfdisk found")
+        self.sfdisk = subprocess.CompletedProcess([], 1, stdout="", stderr="sfdisk: cannot open\n")
+        self.assert_invalid("sfdisk found")
+        self.sfdisk = subprocess.CompletedProcess([], 1, stdout="", stderr=self.NO_TABLE)
+        for status, output in ((0, "TYPE=exfat\n"), (2, "PTTYPE=dos\n"), (4, "")):
+            with self.subTest(blkid=status):
+                self.blkid = subprocess.CompletedProcess([], status, stdout=output, stderr="")
+                self.assert_invalid("blkid found")
+
+    def test_requires_linux_probes(self):
+        self.cleared("mbr")
+        with mock.patch.object(dv.sys, "platform", "win32"):
+            self.assert_invalid("requires Linux")
+        self.assertEqual([], self.calls)
 
 
 if __name__ == "__main__":
