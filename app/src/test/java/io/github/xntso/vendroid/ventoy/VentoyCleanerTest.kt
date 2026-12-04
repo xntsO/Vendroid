@@ -166,6 +166,8 @@ class VentoyCleanerTest {
                 .also(::addThirdMbrPartition),
             "3-partition GPT" to installedVentoy(VentoyPartitionStyle.Gpt, reservedSpaceBytes = 4 * MIB)
                 .also(::addThirdGptPartition),
+            "hybrid-MBR GPT" to installedVentoy(VentoyPartitionStyle.Gpt, reservedSpaceBytes = 4 * MIB)
+                .also(::addHybridMbrPartition),
         )
         for ((name, disk) in layouts) {
             // The scanner recognizes these, so only the cleaner protects the extra partition.
@@ -184,6 +186,18 @@ class VentoyCleanerTest {
             }
             assertTrue(before.contentEquals(disk.readBytes(0, 2 * MIB.toInt())), name)
         }
+    }
+
+    @Test
+    fun `clears a degraded GPT Ventoy drive whose protective MBR was wiped`() {
+        val device = installedVentoy(VentoyPartitionStyle.Gpt)
+        device.writeZeros(0, 512)
+        val scanned = VentoyDiskScanner().scan(device)!!
+        assertTrue(scanned.needsRepair)
+
+        val result = VentoyCleaner().clear(device)
+
+        assertFullDriveExFatMbr(device, result, "Ventoy")
     }
 
     @Test
@@ -457,6 +471,16 @@ private fun addThirdMbrPartition(device: RawBlockDevice) {
     val ventoy = VentoyDiskScanner().scan(device)!!
     val mbr = device.readBytes(0, 512)
     val entry = 446 + 2 * 16
+    mbr[entry + 4] = 0x83.toByte()
+    mbr.writeUInt32Le(entry + 8, ventoy.partition2EndSector + 1)
+    mbr.writeUInt32Le(entry + 12, 4096)
+    device.write(0, mbr)
+}
+
+private fun addHybridMbrPartition(device: RawBlockDevice) {
+    val ventoy = VentoyDiskScanner().scan(device)!!
+    val mbr = device.readBytes(0, 512)
+    val entry = 446 + 16
     mbr[entry + 4] = 0x83.toByte()
     mbr.writeUInt32Le(entry + 8, ventoy.partition2EndSector + 1)
     mbr.writeUInt32Le(entry + 12, 4096)
