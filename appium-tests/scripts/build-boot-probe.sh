@@ -42,11 +42,12 @@ echo "VENDROID_CI_BOOT_OK"
 halt
 GRUB
 
-# Embed serial and halt support for both platforms before reading grub.cfg.
+# Embed every module grub.cfg needs for both platforms before reading it. Under
+# enforced Secure Boot, GRUB's lockdown refuses unsigned modules from the ISO.
 # Let mkrescue discover both platform directories; -d would restrict it to one.
 # Copy only the rescue modules and their dependencies so the ISO fits the small
 # CI data partition. No kernels, fonts, themes, or full GRUB module collection.
-grub-mkrescue --modules="serial halt" \
+grub-mkrescue --modules="normal echo terminal serial halt" \
     --fonts="" --themes="" --locales="" \
     --install-modules="normal serial halt echo iso9660 fat part_gpt part_msdos search search_fs_file search_fs_uuid" \
     --output="$work_dir/probe.iso" "$work_dir/iso"
