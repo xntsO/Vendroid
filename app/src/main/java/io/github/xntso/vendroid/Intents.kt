@@ -9,6 +9,8 @@ import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
 import io.github.xntso.vendroid.utils.exception.base.VendroidException
 import io.github.xntso.vendroid.utils.ktexts.safeParcelableExtra
 import io.github.xntso.vendroid.ventoy.SMALL_USB_TRANSFER_BYTES
+import io.github.xntso.vendroid.ventoy.VentoyClearMode
+import io.github.xntso.vendroid.ventoy.VentoyClearOptions
 import io.github.xntso.vendroid.ventoy.VentoyClusterSize
 import io.github.xntso.vendroid.ventoy.VentoyInstallOptions
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
@@ -29,9 +31,12 @@ object Intents {
     const val OPERATION_WRITE_IMAGE = "write_image"
     const val OPERATION_VENTOY_INSTALL = "ventoy_install"
     const val OPERATION_VENTOY_UPDATE = "ventoy_update"
+    const val OPERATION_VENTOY_CLEAR = "ventoy_clear"
 
     fun isVentoyOperation(operation: String): Boolean =
-        operation == OPERATION_VENTOY_INSTALL || operation == OPERATION_VENTOY_UPDATE
+        operation == OPERATION_VENTOY_INSTALL ||
+            operation == OPERATION_VENTOY_UPDATE ||
+            operation == OPERATION_VENTOY_CLEAR
 }
 
 val VENTOY_INSTALL_URI: Uri = Uri.parse("vendroid://ventoy/install")
@@ -46,6 +51,8 @@ data class VentoyJobOptions(
     val onlinePayloadVersion: String? = null,
     /** Limits each USB command to the size Linux uses, for drives that fail on larger ones. */
     val smallUsbTransfers: Boolean = false,
+    /** What Clear Ventoy leaves on the drive; only read by [Intents.OPERATION_VENTOY_CLEAR]. */
+    val clearMode: VentoyClearMode = VentoyClearMode.FullDriveExFat,
 ) : Parcelable {
     fun usbTransferLimitBytes(): Int? = if (smallUsbTransfers) SMALL_USB_TRANSFER_BYTES else null
 
@@ -55,6 +62,13 @@ data class VentoyJobOptions(
         reservedSpaceBytes = reservedSpaceBytes,
         clusterSize = clusterSize,
         partitionStyle = partitionStyle,
+    )
+
+    /** @param allowLargeDrives whether this build may write drives above 2 TiB. */
+    fun toClearOptions(allowLargeDrives: Boolean): VentoyClearOptions = VentoyClearOptions(
+        mode = clearMode,
+        label = label,
+        allowLargeDrives = allowLargeDrives,
     )
 }
 
@@ -179,6 +193,29 @@ fun getStartVentoyUpdateJobIntent(
     operation = Intents.OPERATION_VENTOY_UPDATE,
     forceInstall = false,
     ventoyOptions = ventoyOptions.copy(forceInstall = false),
+)
+
+fun getStartVentoyClearJobIntent(
+    destDevice: UsbMassStorageDeviceDescriptor,
+    jobId: Int,
+    clearMode: VentoyClearMode,
+    ventoyOptions: VentoyJobOptions = VentoyJobOptions(),
+    packageContext: Context? = null,
+    cls: Class<*>? = null,
+): Intent = getStartJobIntent(
+    sourceUri = VENTOY_INSTALL_URI,
+    destDevice = destDevice,
+    jobId = jobId,
+    packageContext = packageContext,
+    cls = cls,
+    operation = Intents.OPERATION_VENTOY_CLEAR,
+    forceInstall = false,
+    // Clearing writes no Ventoy payload, so a downloaded one must not be required to restart.
+    ventoyOptions = ventoyOptions.copy(
+        forceInstall = false,
+        onlinePayloadVersion = null,
+        clearMode = clearMode,
+    ),
 )
 
 fun getProgressUpdateIntent(

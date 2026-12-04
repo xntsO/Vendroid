@@ -33,13 +33,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.twotone.ArrowDownward
 import androidx.compose.material.icons.twotone.Check
 import androidx.compose.material.icons.twotone.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +80,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -105,6 +111,7 @@ import io.github.xntso.vendroid.VentoyJobOptions
 import io.github.xntso.vendroid.getProgressUpdateIntent
 import io.github.xntso.vendroid.getStartJobIntent
 import io.github.xntso.vendroid.getStartVentoyInstallJobIntent
+import io.github.xntso.vendroid.getStartVentoyClearJobIntent
 import io.github.xntso.vendroid.getStartVentoyUpdateJobIntent
 import io.github.xntso.vendroid.massstorage.PreviewUsbDevice
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
@@ -126,6 +133,7 @@ import io.github.xntso.vendroid.utils.ktexts.usbDevice
 import io.github.xntso.vendroid.ventoy.BlockDeviceRawBlockDevice
 import io.github.xntso.vendroid.ventoy.VentoyDiskLayout
 import io.github.xntso.vendroid.ventoy.VentoyDiskScanner
+import io.github.xntso.vendroid.ventoy.VentoyClearMode
 import io.github.xntso.vendroid.ventoy.VentoyClusterSize
 import io.github.xntso.vendroid.ventoy.VentoyPayload
 import io.github.xntso.vendroid.ventoy.VentoyOnlineUpdater
@@ -266,6 +274,35 @@ class ConfirmOperationActivity : ActivityBase() {
             )
             else -> getStartJobIntent(uri, device, jobId, 0, false, this, WorkerService::class.java)
         }
+        startJob(intent, uri, device, jobId, operation, mForceInstall, ventoyOptions)
+    }
+
+    private fun clearVentoy(device: UsbMassStorageDeviceDescriptor, clearMode: VentoyClearMode) {
+        val jobId = Random.nextInt()
+        val intent = getStartVentoyClearJobIntent(
+            destDevice = device,
+            jobId = jobId,
+            clearMode = clearMode,
+            ventoyOptions = mViewModel.state.value.ventoyOptions,
+            packageContext = this,
+            cls = WorkerService::class.java,
+        )
+        val ventoyOptions = intent.safeParcelableExtra<VentoyJobOptions>(Intents.EXTRA_VENTOY_OPTIONS)!!
+        startJob(
+            intent, VENTOY_INSTALL_URI, device, jobId, Intents.OPERATION_VENTOY_CLEAR,
+            forceInstall = false, ventoyOptions = ventoyOptions,
+        )
+    }
+
+    private fun startJob(
+        intent: Intent,
+        uri: Uri,
+        device: UsbMassStorageDeviceDescriptor,
+        jobId: Int,
+        operation: String,
+        forceInstall: Boolean,
+        ventoyOptions: VentoyJobOptions,
+    ) {
         Telemetry.addBreadcrumb {
             category = "flow"
             message = "Starting worker service; job ID: $jobId"
@@ -285,7 +322,7 @@ class ConfirmOperationActivity : ActivityBase() {
                 packageContext = this,
                 cls = ProgressActivity::class.java,
                 operation = operation,
-                forceInstall = mForceInstall,
+                forceInstall = forceInstall,
                 ventoyOptions = ventoyOptions,
             )
         )
@@ -379,6 +416,9 @@ class ConfirmOperationActivity : ActivityBase() {
                 val uiState by mViewModel.state.collectAsState()
                 var showLayFlatDialog by rememberSaveable { mutableStateOf(false) }
                 var showAdvancedOptions by rememberSaveable { mutableStateOf(false) }
+                var showClearDialog by rememberSaveable { mutableStateOf(false) }
+                // Set only after the user confirmed the destructive Clear Ventoy dialog.
+                var pendingClearMode by rememberSaveable { mutableStateOf<VentoyClearMode?>(null) }
 
                 // Scanning keeps the same request key instead of cancelling its own IO.
                 LaunchedEffect(uiState.ventoyScanRequest) {
@@ -396,7 +436,10 @@ class ConfirmOperationActivity : ActivityBase() {
                 }
 
                 ConfirmationView(mViewModel, onConfirm = {
+                    pendingClearMode = null
                     showLayFlatDialog = true
+                }, onClearVentoy = {
+                    showClearDialog = true
                 }, onCancel = {
                     finish()
                 }, onEditVentoyOptions = {
@@ -430,11 +473,32 @@ class ConfirmOperationActivity : ActivityBase() {
                     LayFlatOnTableBottomSheet(
                         onReady = {
                             println("onReady")
-                            writeImage(
-                                uiState.openedImage!!, uiState.selectedDevice!!
-                            )
+                            val clearMode = pendingClearMode
+                            if (clearMode != null) {
+                                clearVentoy(uiState.selectedDevice!!, clearMode)
+                            } else {
+                                writeImage(
+                                    uiState.openedImage!!, uiState.selectedDevice!!
+                                )
+                            }
                         },
-                        onDismissRequest = { showLayFlatDialog = false },
+                        onDismissRequest = {
+                            showLayFlatDialog = false
+                            pendingClearMode = null
+                        },
+                    )
+                }
+
+                if (showClearDialog) {
+                    ClearVentoyDialog(
+                        deviceName = uiState.selectedDevice?.name
+                            ?: stringResource(R.string.unknown_device),
+                        onConfirm = { mode ->
+                            showClearDialog = false
+                            pendingClearMode = mode
+                            showLayFlatDialog = true
+                        },
+                        onDismissRequest = { showClearDialog = false },
                     )
                 }
 
@@ -664,6 +728,7 @@ fun ConfirmationView(
     onEditVentoyOptions: () -> Unit = {},
     onRetryVentoyScan: () -> Unit = {},
     onCheckOnlineVentoy: () -> Unit = {},
+    onClearVentoy: () -> Unit = {},
 ) {
     val uiState by viewModel.state.collectAsState()
 
@@ -733,6 +798,24 @@ fun ConfirmationView(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (isVentoyOperation) {
                                 VentoyDriveStatus(uiState, onRetryVentoyScan)
+                                if (isVentoyClearOffered(
+                                        uiState.ventoyDriveState,
+                                        uiState.hasRecognizedVentoy,
+                                    )
+                                ) {
+                                    // Separate from the footer's Update/Repair action, which
+                                    // keeps the drive's files.
+                                    OutlinedButton(
+                                        modifier = Modifier.appiumTag("ventoyClearButton"),
+                                        onClick = onClearVentoy,
+                                        enabled = uiState.hasUsbPermission,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error,
+                                        ),
+                                    ) {
+                                        Text(stringResource(R.string.clear_ventoy))
+                                    }
+                                }
                                 VentoyOnlineUpdateControls(
                                     state = uiState,
                                     onCheckOnline = onCheckOnlineVentoy,
@@ -952,6 +1035,110 @@ fun ConfirmationView(
             }
         }
     )
+}
+
+/**
+ * Confirms the destructive Clear Ventoy action and lets the user choose what remains on the
+ * drive. Nothing is written until the user confirms here and passes the lay-flat sheet.
+ */
+@Composable
+fun ClearVentoyDialog(
+    deviceName: String,
+    onConfirm: (VentoyClearMode) -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    var mode by rememberSaveable { mutableStateOf(VentoyClearMode.FullDriveExFat) }
+    AlertDialog(
+        modifier = Modifier.appiumTag("ventoyClearDialog"),
+        onDismissRequest = onDismissRequest,
+        icon = {
+            Icon(
+                imageVector = Icons.TwoTone.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
+        title = { Text(stringResource(R.string.clear_ventoy_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    modifier = Modifier.appiumTag("ventoyClearWarning"),
+                    text = stringResource(R.string.clear_ventoy_warning, deviceName),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(R.string.clear_ventoy_choose_result),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Column(Modifier.selectableGroup()) {
+                    ClearVentoyModeOption(
+                        tag = "ventoyClearModeExFat",
+                        selected = mode == VentoyClearMode.FullDriveExFat,
+                        title = stringResource(R.string.clear_ventoy_mode_exfat),
+                        description = stringResource(R.string.clear_ventoy_mode_exfat_description),
+                        onSelect = { mode = VentoyClearMode.FullDriveExFat },
+                    )
+                    ClearVentoyModeOption(
+                        tag = "ventoyClearModeUnallocated",
+                        selected = mode == VentoyClearMode.Unallocated,
+                        title = stringResource(R.string.clear_ventoy_mode_unallocated),
+                        description = stringResource(R.string.clear_ventoy_mode_unallocated_description),
+                        onSelect = { mode = VentoyClearMode.Unallocated },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                modifier = Modifier.appiumTag("ventoyClearConfirmButton"),
+                onClick = { onConfirm(mode) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text(stringResource(R.string.clear_ventoy_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                modifier = Modifier.appiumTag("ventoyClearCancelButton"),
+                onClick = onDismissRequest,
+            ) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ClearVentoyModeOption(
+    tag: String,
+    selected: Boolean,
+    title: String,
+    description: String,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .appiumTag(tag)
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable
