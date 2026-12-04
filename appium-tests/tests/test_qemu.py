@@ -21,8 +21,8 @@ from vendroid.disk_validation import (
     verify_cleared_exfat, verify_cleared_unallocated,
 )
 from vendroid.firmware_validation import (
-    linux_boot_required, prepare_boot_files, prepare_linux_boot_files, remove_linux_boot_files,
-    verify_firmware_boot, verify_linux_boot,
+    SecureBootError, linux_boot_required, prepare_boot_files, prepare_linux_boot_files, remove_linux_boot_files,
+    secure_boot_required, validate_secure_boot, verify_firmware_boot, verify_linux_boot,
 )
 from vendroid.service_recording import ServiceRecording
 from vendroid.validation_profiles import LARGE_DRIVE_BYTES, configured_profile
@@ -255,6 +255,23 @@ def test_ventoy_lifecycle_and_firmware(
     (evidence / "preservation-sha256.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     record("install-and-file-copy", baseline)
     record("boot-after-install", verify_firmware_boot(drive.path, evidence / "boot-install"))
+    secure_boot_error = None
+    if secure_boot_required(drive.bus):
+        # Vendroid installs Ventoy with Secure Boot support. Enforced OVMF must boot the probe
+        # once the VTOYEFI certificate is in MokList, and must refuse the same disk without it.
+        secure_boot = {**identity, "layout": style, "expected_secure_boot": True, "passed": False}
+        try:
+            secure_boot["vtoyefi"] = inspect_image(drive.path, style, expected_secure_boot=True)["secure_boot"]
+            with appium_keepalive(driver):
+                secure_boot["boot"] = validate_secure_boot(
+                    drive.path, evidence / "secure-boot", expected_secure_boot=True)
+            secure_boot["passed"] = True
+        except (SecureBootError, ValueError, OSError) as error:
+            # Keep the lifecycle running; the test fails after its other checkpoints.
+            secure_boot_error = error
+            secure_boot["error"] = str(error)
+            secure_boot["boot"] = getattr(error, "report", None)
+        (evidence / "secure-boot.json").write_text(json.dumps(secure_boot, indent=2), encoding="utf-8")
     if linux_boot_required(drive.bus):
         # The GRUB probe stops before Linux. Alpine also exercises Ventoy's Linux hook,
         # which must find this USB disk again and mount the ISO from the exFAT partition.
@@ -337,6 +354,8 @@ def test_ventoy_lifecycle_and_firmware(
     verify_preserved("newer-version-blocked-and-preserved")
     report["passed"] = True
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if secure_boot_error is not None:
+        raise secure_boot_error
 
 
 @pytest.mark.qemu

@@ -9,7 +9,9 @@ import sys
 
 # The CLI runs from the repository root; the shared profiles live in appium-tests.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vendroid.firmware_validation import BOOT_MARKER, LINUX_BOOT_CONTROLLER, linux_boot_state
+from vendroid.firmware_validation import (
+    BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
+)
 from vendroid.validation_profiles import LARGE_DRIVE_BYTES, PROFILES
 
 
@@ -124,12 +126,43 @@ def clear_ventoy_passed(report, profile, controller, commit, base_version):
             and report.get("unallocated_rescan") == "ready-to-install")
 
 
+SECURE_BOOT_REPORT = "secure-boot.json"
+SECURE_BOOT_DIRECTORY = "secure-boot"
+
+
+def secure_boot_passed(report, profile, controller, commit, base_version, evidence):
+    """The installed drive booted under enforced Secure Boot only with its MOK enrolled."""
+    if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
+        return False
+    boot = report["boot"]
+    if (report.get("expected_secure_boot") is not True or boot.get("expected_secure_boot") is not True
+            or report["vtoyefi"].get("state") != "enabled" or boot["vtoyefi"].get("state") != "enabled"):
+        return False
+    reports = list((evidence / SECURE_BOOT_DIRECTORY).glob("secureboot-*/report.json"))
+    if len(reports) != 1 or read_report(reports[0]) != boot or boot.get("passed") is not True:
+        return False
+    positive, negative = boot["checks"]["positive"], boot["checks"]["negative"]
+    if not (all(positive.get(key) is True for key in ("passed", "marker_seen", "firmware_seen",
+                                                      "secure_boot_enforced", "mok_enrolled"))
+            and negative.get("passed") is True and negative.get("secure_boot_enforced") is True
+            and negative.get("mok_enrolled") is False and negative.get("marker_seen") is False):
+        return False
+    # Re-read both guest consoles instead of trusting the recorded flags.
+    run = reports[0].parent
+    lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    if BOOT_MARKER not in lines or "VENDROID_CI_BOOT_FIRMWARE=efi" not in lines:
+        return False
+    refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
+    return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
+
+
 def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[str, bool]:
     expected_commit = expected_commit or os.environ.get("GITHUB_SHA")
     base_version = base_version or os.environ.get("VENDROID_VERSION", "0.2.0")
     rows = ["# Vendroid automated validation", "",
-            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | Clear Ventoy |",
-            "|---|---|---|---|---|---|"]
+            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | Clear Ventoy "
+            "| Enforced Secure Boot |",
+            "|---|---|---|---|---|---|---|"]
     passed = True
     commits = set()
     for profile in PROFILES.values():
@@ -139,6 +172,7 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
             lifecycle_ok = False
             large_result = "Not scheduled"
             clear_result = "Not scheduled"
+            secure_result = "Not scheduled"
             commit = None
             try:
                 commit = (directory / "commit.txt").read_text(encoding="utf-8").strip()
@@ -169,13 +203,27 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                     clear_ok = False
                     clear_result = "Missing or incomplete"
                 passed = passed and clear_ok
+            if controller == SECURE_BOOT_CONTROLLER:
+                try:
+                    secure_ok = commit is not None and secure_boot_passed(
+                        read_report(evidence / SECURE_BOOT_REPORT), profile, controller, commit, base_version,
+                        evidence,
+                    )
+                    secure_result = "Pass: MOK boots, no MOK refused" if secure_ok else "FAIL / incomplete"
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    secure_ok = False
+                    secure_result = "Missing or incomplete"
+                passed = passed and secure_ok
             passed = passed and lifecycle_ok
             rows.append(f"| {profile.channel} | {profile.layout.upper()} | {controller} | "
-                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {clear_result} |")
+                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {clear_result} | "
+                        f"{secure_result} |")
     passed = passed and len(commits) == 1
     rows.extend(["", f"Overall: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
-                 "All results above use virtual disks and emulated firmware. They do not establish physical USB, "
-                 "phone/tablet, Secure Boot, or arbitrary OS compatibility. The optimized GPT candidate uses the stable "
+                 "All results above use virtual disks and emulated firmware. Secure Boot runs only in QEMU's OVMF "
+                 "with Microsoft keys and a pre-enrolled MokList, not vendor firmware or MokManager enrollment. They do "
+                 "not establish physical USB, phone/tablet, or arbitrary OS compatibility. The optimized GPT candidate "
+                 "uses the stable "
                  "package and still blocks drives above 2 TiB. Stable GPT remains disabled until the physical promotion "
                  "check in docs/validation.md is recorded."])
     return "\n".join(rows) + "\n", passed
