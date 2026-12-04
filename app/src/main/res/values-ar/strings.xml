@@ -37,7 +37,6 @@
     <string name="notif_channel_job_result_desc">تستخدم لإظهار نتيجة عمل مكتملة</string>
     <string name="notification_write_no_notifications_text">فعِّل الإشعارات للتقدم • يكتب %1$s إلى %2$s</string>
     <string name="usb_device_was_unplugged">فُصِل جهاز USB</string>
-    <string name="write_an_image">اكتب صورة</string>
     <string name="dark">داكن</string>
     <string name="dynamic_colors">ألوان ديناميكية</string>
     <string name="about">عن المشروع</string>
@@ -61,10 +60,6 @@
     <string name="skip">تخطي</string>
     <string name="lay_flat_reason">تحريك الجوال أو كابل USB قد يفصل محرك الأقراص أثناء الكتابة عليه.</string>
     <string name="lay_flat_starts_automatically">يبدأ Vendroid تلقائيًا عندما يستقر الجوال مسطحًا دون حركة، أو اضغط «تخطي» للبدء الآن.</string>
-    <string name="developed_by">طور بواسطة %1$s وآخرون %2$s.
-\nكود المصدر متاح على %3$s.
-\nمُرخصة بموجب ترخيص GNU GPLv3.</string>
-    <string name="contributors">المساهمون</string>
     <string name="verifying_image">يتحقق من الصورة</string>
     <string name="writing_image">يكتب الصورة</string>
     <string name="no_thanks">لا شكرًا</string>
@@ -96,7 +91,6 @@
     <string name="no_destination_device_selected">‬لم يتم تحديد جهاز الوجهة</string>
     <string name="service_timeout_message">يبدو أن عملية الكتابة قد تعثرت. حاول مرة اخرى.</string>
     <string name="worker_null_device_error">حاول مرة أخرى.</string>
-    <string name="view_github_issues">عرض المشكلات على GitHub</string>
     <string name="please_report_fatal_issue">إذا استطعت، يرجى الإبلاغ عن هذه المشكلة على GitHub مع الخطوات التي أدت إلى هذا الخطأ.</string>
     <string name="about_project_summary">Vendroid تطبيق أندرويد مفتوح المصدر لتثبيت Ventoy على وحدات تخزين USB وإدارة ملفات الإقلاع.</string>
     <string name="developer_credit">طوّره %1$s.</string>

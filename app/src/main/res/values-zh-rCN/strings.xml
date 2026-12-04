@@ -29,7 +29,6 @@
     <string name="notification_write_progress_content">%1$s 到 %2$s</string>
     <string name="permission_denied_for_usb_device">USB 设备的权限被拒绝 %1$s</string>
     <string name="usb_device_was_unplugged">USB 设备已拔出</string>
-    <string name="write_an_image">写入镜像</string>
     <string name="style">样式</string>
     <string name="light">浅色</string>
     <string name="dark">深色</string>
@@ -72,10 +71,6 @@
     <string name="could_not_open_the_source_file">无法打开源文件</string>
     <string name="plug_in_the_same_usb">您的USB设备电流超标，请断开后重新连接！</string>
     <string name="usb_device_reconnected_resuming">USB设备已重新连接，正在恢复写入</string>
-    <string name="developed_by">由 %1$s 和其他 %2$s 开发。
-\n源代码可在 %3$s 上获取。
-\n采用 GNU GPLv3 许可证授权。</string>
-    <string name="contributors">贡献者</string>
     <string name="writing_image">写入镜像</string>
     <string name="please_avoid_using_your_device">请避免使用使用你的设备</string>
     <string name="would_you_like_to_be_notified">您希望在完成后收到通知吗？只有进度更新，没有垃圾邮件或广告。</string>
@@ -97,5 +92,4 @@
     <string name="usb_drives_are_unreliable">USB 驱动器不可靠，安卓系统也没有授予足够的权限来自动恢复。我们只能将就！</string>
     <string name="worker_null_device_error">启动了写入尝试，但某些信息在此过程中丢失了。请重试。</string>
     <string name="please_report_fatal_issue">如果可以，请在 GitHub 上报告此问题，描述导致此错误的步骤。</string>
-    <string name="view_github_issues">查看 GitHub Issues</string>
 </resources>

@@ -40,7 +40,6 @@
     <string name="notification_verify_progress_content">%1$s với %2$s</string>
     <string name="permission_denied_for_usb_device">Không có quyền cho thiết bị USB %1$s</string>
     <string name="usb_device_was_unplugged">Thiết bị USB đã bị tháo</string>
-    <string name="write_an_image">Ghi một file ảnh</string>
     <string name="style">Kiểu giao diện</string>
     <string name="device_setting">Theo thiết bị</string>
     <string name="light">Sáng</string>
@@ -62,10 +61,6 @@
     <string name="lay_your_device_flat_no_accel">Đặt thiết bị lên bề mặt phẳng trước khi tiếp tục.</string>
     <string name="continue_">Tiếp tục</string>
     <string name="skip">Bỏ qua</string>
-    <string name="developed_by">Phát triển bới %1$s và %2$s.
-\nMã nguồn tại %3$s.
-\nPhân phối dưới bản quyền GNU GPLv3.</string>
-    <string name="contributors">những người đóng góp khác</string>
     <string name="verifying_image">Đang xác minh file ảnh</string>
     <string name="please_avoid_using_your_device">Vui lòng hạn chế sử dụng thiết bị</string>
     <string name="would_you_like_to_be_notified">Bạn có muốn nhận thông báo khi hoàn tất không? Chỉ có thông báo tiến độ, không có spam hoặc quảng cáo.</string>
@@ -93,5 +88,4 @@
     <string name="service_timeout_message">Quá trình ghi có thể đã bị lỗi. Vui lòng thử lại.</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Những thông tin không may bị mất trong quá trình bắt đầu ghi chép, Vui lòng thử lại.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">Bạn có thể báo cáo vấn đề này lên GitHub kèm theo bước đã gây ra lỗi nếu có thể.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Xem vấn đề trên GitHub</string>
 </resources>

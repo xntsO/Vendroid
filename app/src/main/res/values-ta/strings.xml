@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">Write an படம்</string>
     <string name="write_image" comment="Confirmation button; when pressed, the operation starts">படத்தை எழுதுங்கள்</string>
     <string name="verifying_image" comment="Title of the progress page while an image is being verified">படத்தை சரிபார்க்கிறது</string>
     <string name="writing_image" comment="Title of the progress page while an image is being written">படம் எழுதுதல்</string>
@@ -51,9 +50,7 @@
     <string name="continue_" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has no gravity sensor; when pressed the operation starts.">தொடரவும்</string>
     <string name="lay_your_device_flat" comment="Title of the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor">உங்கள் சாதனத்தை ஒரு அட்டவணையில் தட்டையாக வைத்து அதைத் தொட வேண்டாம்</string>
     <string name="skip" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor; when pressed the flat check is skipped and the operation starts.">தவிர்</string>
-    <string name="developed_by" comment="Displayed in the about page; parameters are: author name, the word &quot;contributors&quot; (translated separately), &quot;GitHub&quot;">%1$s மற்றும் பிற %2$s ஆல் உருவாக்கப்பட்டது.\n மூலக் குறியீடு %3$s இல் கிடைக்கிறது.\n குனு சி.பி.எல்.வி 3 உரிமத்தின் கீழ் உரிமம் பெற்றது.</string>
     <string name="would_you_like_to_be_notified" comment="Displayed in a card in the progress page; keep it concise, there's not much space">முடிந்ததும் அறிவிக்க விரும்புகிறீர்களா? முன்னேற்ற புதுப்பிப்புகள் மட்டுமே, ச்பேம் அல்லது விளம்பரங்கள் இல்லை.</string>
-    <string name="contributors" comment="Part of the following sentence: &quot;Developed by Author Name and other contributors&quot;">பங்களிப்பாளர்கள்</string>
     <string name="no_thanks" comment="Button to reject receiving notifications">இல்லை, நன்றி</string>
     <string name="sure" comment="Button to accept receiving notifications">நிச்சயமாக</string>
     <string name="against" comment="As part of the sentence: &quot;Verifying DeviceName against FileName.iso&quot;; keep the same word order as English. Open an issue if it's not possible in your language.">எதிராக</string>
@@ -91,6 +88,5 @@
     <string name="no_destination_device_selected" comment="Error message (shown in a toast) when the operation confirmation screen is opened without a destination device; the app redirects back to the home page">இலக்கு சாதனம் தேர்ந்தெடுக்கப்படவில்லை</string>
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">எழுதும் செயல்முறை சிக்கியதாக தெரிகிறது. மீண்டும் முயற்சிக்கவும்.</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">உங்களால் முடிந்தால், இந்த பிழைக்கு வழிவகுத்த படிகளுடன் இந்த சிக்கலை கிதுபில் புகாரளிக்கவும்.</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">அறிவிலிமையம் சிக்கல்களைக் காண்க</string>
     <string name="the_usb_drive_is_too_large" comment="Error message">USB இயக்கி மிகவும் பெரியது மற்றும் Vendroid அதை ஆதரிக்காது.</string>
 </resources>

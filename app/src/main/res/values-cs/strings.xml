@@ -42,8 +42,6 @@
     <string name="usb_drive">USB zařízení</string>
     <string name="destination_usb_device" comment="Label for the card that displays the details about the USB drive that is about to be used">Cílové zařízení USB</string>
     <string name="be_careful" comment="Title of the card that alerts the user that, if they continue, all data on the USB drive will be lost">Buďte opatrní!</string>
-    <string name="developed_by" comment="Displayed in the about page; parameters are: author name, the word &quot;contributors&quot; (translated separately), &quot;GitHub&quot;">Vyvinuto %1$s a dalšími %2$s.\nZdrojový kód je k dispozici na %3$s.\nLicencováno pod licencí GNU GPLv3.</string>
-    <string name="contributors" comment="Part of the following sentence: &quot;Developed by Author Name and other contributors&quot;">přispěvovatelé</string>
     <string name="no_thanks" comment="Button to reject receiving notifications">Ne, děkuji</string>
     <string name="star_on_github" comment="Displayed in a button on the success page">Hvězda na Github</string>
     <string name="there_was_an_error" comment="Title of the non-recoverable error page">Vyskytla se chyba</string>
@@ -52,7 +50,6 @@
     <string name="try_again" comment="Button in the error page that, when pressed, retries the write from scratch">Zkusit znovu</string>
     <string name="the_usb_device_content_does_not_match_the_image" comment="Error message displayed when the verification failed">Obsah zařízení USB neodpovídá obrázku</string>
     <string name="usb_device_was_unplugged" comment="Displayed in a toast when the USB device is unplugged">USB zařízení bylo odpojeno</string>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">Zápis obrazu</string>
     <string name="style" comment="Title of the menu that allows selecting the app color scheme">Styl</string>
     <string name="device_setting" comment="Style menu option that selects the device default light/dark theme">Nastavení zařízení</string>
     <string name="light" comment="Style menu option that selects the light theme">Světlý</string>
@@ -92,5 +89,4 @@
     <string name="the_usb_drive_was_unplugged" comment="Error message">Disk USB byl odpojen</string>
     <string name="the_usb_drive_stopped_responding" comment="Error message">Disk USB přestal odpovídat</string>
     <string name="write_another_image" comment="Displayed in the successful write page, when clicked the app goes back to the initial page">Zápis dalšího obrazu</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">Zobrazit problémy na GitHubu</string>
 </resources>

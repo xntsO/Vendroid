@@ -61,7 +61,3 @@ val Intent.usbDevice: UsbDevice?
 fun Intent.broadcastLocally(context: Context) {
     LocalBroadcastManager.getInstance(context).sendBroadcast(this)
 }
-
-fun Intent.broadcastLocallySync(context: Context) {
-    LocalBroadcastManager.getInstance(context).sendBroadcastSync(this)
-}

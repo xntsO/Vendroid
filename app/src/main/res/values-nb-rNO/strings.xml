@@ -18,7 +18,6 @@
     <string name="notification_verify_progress_content" comment=" Notification content: &quot;{device name} against {file name}&quot;, used when the user has granted the notification permission; The notification title will be: &quot;Verifying image…&quot; and this string will show up right below it.">%1$s mot %2$s</string>
     <string name="permission_denied_for_usb_device" comment="Displayed in a toast when the usb permission is denied">Ingen tillatelse for USB-enhet %1$s</string>
     <string name="usb_device_was_unplugged" comment="Displayed in a toast when the USB device is unplugged">USB-enheten ble koblet fra</string>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">Skriv et bilde</string>
     <string name="style" comment="Title of the menu that allows selecting the app color scheme">Stil</string>
     <string name="device_setting" comment="Style menu option that selects the device default light/dark theme">Innstilling av enhet</string>
     <string name="light" comment="Style menu option that selects the light theme">Lys</string>

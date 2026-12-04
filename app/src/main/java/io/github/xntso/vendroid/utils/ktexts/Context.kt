@@ -41,15 +41,3 @@ fun Context.registerExportedReceiver(
         registerReceiver(receiver, intentFilter)
     }
 }
-
-@SuppressLint("UnspecifiedRegisterReceiverFlag")
-fun Context.registerUnexportedReceiver(
-    receiver: android.content.BroadcastReceiver,
-    intentFilter: android.content.IntentFilter,
-) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        registerReceiver(receiver, intentFilter, Context.RECEIVER_NOT_EXPORTED)
-    } else {
-        registerReceiver(receiver, intentFilter)
-    }
-}

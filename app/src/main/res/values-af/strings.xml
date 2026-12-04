@@ -34,7 +34,6 @@
     <string name="skip">Oorslaan</string>
     <string name="notif_channel_job_result_name">Werksuitkoms</string>
     <string name="notification_write_no_notifications_text">Aktiveer kennisgewings vir vordering • Writing %1$s to %2$s</string>
-    <string name="write_an_image">Skryf \'n beeld</string>
     <string name="style">Styl</string>
     <string name="continue_anyway">Gaan nogtans voort</string>
     <string name="usb_drive">USB geheuestokkie</string>

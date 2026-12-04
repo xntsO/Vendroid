@@ -8,7 +8,6 @@
     <string name="notification_verify_progress_title" comment=" Notification title used for long-running job status">छवि सत्यापित हो रही है…</string>
     <string name="unknown_filename" comment="Placeholder file name">अज्ञात फ़ाइल नाम</string>
     <string name="usb_device_was_unplugged" comment="Displayed in a toast when the USB device is unplugged">USB डिवाइस अनप्लग किया गया था</string>
-    <string name="write_an_image" comment="Displayed in the home page main call-to-action button">एक छवि लिखें</string>
     <string name="notification_write_tap_for_progress_text" comment=" Notification content for long-running job status, used when the user has granted the notification permission but no progress info is available. The first parameter will be replaced with the source file name, the second one with the USB stick name">प्रगति के लिए टैप करें • %1$s को %2$s में लिखें</string>
     <string name="notification_write_progress_content" comment=" Notification content: &quot;{file name} to {device name}&quot;, used when the user has granted the notification permission; The notification title will be: &quot;Writing image…&quot; and this string will show up right below it.">%1$s से %2$s</string>
     <string name="notification_verify_progress_content" comment=" Notification content: &quot;{device name} against {file name}&quot;, used when the user has granted the notification permission; The notification title will be: &quot;Verifying image…&quot; and this string will show up right below it.">%1$s बनाम %2$s</string>
@@ -43,8 +42,6 @@
     <string name="continue_" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has no gravity sensor; when pressed the operation starts.">जारी रखें</string>
     <string name="lay_your_device_flat" comment="Title of the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor">अपने डिवाइस को टेबल पर सीधा रखें और उसे छुएं नहीं</string>
     <string name="skip" comment="Button displayed in the dialog that forces the user to lay the device flat on a table before continuing, when the device has a gravity sensor; when pressed the flat check is skipped and the operation starts.">छोड़ें</string>
-    <string name="developed_by" comment="Displayed in the about page; parameters are: author name, the word &quot;contributors&quot; (translated separately), &quot;GitHub&quot;">%1$s और अन्य %2$s द्वारा विकसित।\nसोर्स कोड (Source code) %3$s पर उपलब्ध है।\nGNU GPLv3 लाइसेंस के तहत लाइसेंस्ड।</string>
-    <string name="contributors" comment="Part of the following sentence: &quot;Developed by Author Name and other contributors&quot;">योगदान देने वाले</string>
     <string name="verifying_image" comment="Title of the progress page while an image is being verified">इमेज की जाँच की जा रही है</string>
     <string name="writing_image" comment="Title of the progress page while an image is being written">इमेज राइट की जा रही है</string>
     <string name="please_avoid_using_your_device" comment="Subtitle of the progress page while an image is being written">कृपया अपने डिवाइस का इस्तेमाल न करें</string>
@@ -87,5 +84,4 @@
     <string name="service_timeout_message" comment="Error message displayed when the background write service does not send any progress updates for a suspiciously long time. In this case, the app assumes the service got stuck and prompts the user to try again.">Write करने की प्रोसेस रुक गई है। कृपया फिर से कोशिश करें।</string>
     <string name="worker_null_device_error" comment="Error message displayed when users get a mysterious NullPointerException while starting a new write. The original translation tries to give the user a general idea of the issue without being too technical.">Write करने की कोशिश शुरू की गई थी, लेकिन कुछ जानकारी बीच में खो गई। कृपया फिर से कोशिश करें।</string>
     <string name="please_report_fatal_issue" comment="Displayed in the fatal error screen, prompting the users to report the issue on GitHub along with the steps to reproduce it">अगर हो सके, तो कृपया इस समस्या को GitHub पर रिपोर्ट करें और वे स्टेप्स भी बताएँ जिनसे यह एरर आया।</string>
-    <string name="view_github_issues" comment="Displayed in the fatal error screen, in a small button. When pressed, the app opens the GitHub issues page. Since the button is small, please keep this short. You can replace it with &quot;GitHub issues&quot; if &quot;View GitHub issues&quot; is too long in your language.">GitHub इशूज़ देखें</string>
 </resources>

@@ -10,8 +10,6 @@ interface ITelemetry {
     val isStub: Boolean
     val enabled: Boolean get() = !isStub
 
-    fun setEnabled(context: Context, enabled: Boolean) {}
-
     @Suppress("FunctionName")
     fun TESTS_ONLY_setTestMode(enabled: Boolean) {}
 

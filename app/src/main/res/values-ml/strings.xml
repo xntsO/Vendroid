@@ -23,7 +23,6 @@
     <string name="write_image">ചിത്രം എഴുതുക</string>
     <string name="lay_your_device_flat_no_accel">തുടരുന്നതിന് മുമ്പ് നിങ്ങളുടെ ഉപകരണം ഒരു മേശപ്പുറത്ത് കിടത്തുക.</string>
     <string name="lay_your_device_flat">നിങ്ങളുടെ ഉപകരണം മേശപ്പുറത്ത് വയ്ക്കുക, അതിൽ തൊടരുത്</string>
-    <string name="contributors">സംഭാവന ചെയ്യുന്നവർ</string>
     <string name="writing_image">ചിത്രം എഴുതുന്നു</string>
     <string name="verifying_image">ചിത്രം പരിശോധിക്കുന്നു</string>
     <string name="sure">സമ്മതിച്ചു</string>
@@ -56,7 +55,6 @@
     <string name="notification_write_progress_title">ചിത്രം എഴുതുന്നു…</string>
     <string name="notification_verify_progress_title">ചിത്രം പരിശോധിക്കുന്നു…</string>
     <string name="notification_write_tap_for_progress_text">പുരോഗതിക്കായി ടാപ്പ് ചെയ്യുക • %1$s മുതൽ %2$s വരെ എഴുതുന്നു</string>
-    <string name="write_an_image">ഒരു ചിത്രം എഴുതുക</string>
     <string name="dark">ഇരുട്ട്</string>
     <string name="continue_">തുടരുക</string>
     <string name="dynamic_colors">ചലനാത്മകമായ നിറങ്ങൾ</string>
