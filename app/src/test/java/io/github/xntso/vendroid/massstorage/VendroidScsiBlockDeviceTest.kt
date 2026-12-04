@@ -375,6 +375,7 @@ class VendroidScsiBlockDeviceTest {
     fun `write against write-protected medium throws DataProtect without replaying`() {
         val usb = FakeUsbCommunication(4095)
         val device = initialized(usb)
+        usb.fault = Fault.COMMAND_FAILED
         usb.faultOpcode = 0x2a
         usb.faultsRemaining = 1
         usb.senseKey = 7 // DATA PROTECT.
