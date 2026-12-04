@@ -267,20 +267,299 @@ def _inspect(disk, size, expected_style):
             "gpt": gpt, "exfat": _exfat(disk, data)}
 
 
-def inspect_image(path, expected_style: str) -> dict:
+def inspect_image(path, expected_style: str, expected_secure_boot: bool | None = None) -> dict:
     """Validate a detached regular-file Ventoy image; return JSON-safe metadata.
 
     Supports the Ventoy 512-byte sector layout, single-FAT exFAT, and 128x128
     GPT tables. Raises ValueError for corrupt or unsupported image structures.
-    The VTOYEFI filesystem and bootloader payload bytes are not inspected.
+    The VTOYEFI filesystem is inspected only when expected_secure_boot is a
+    bool: the result then has a "secure_boot" entry (see
+    inspect_vtoyefi_secure_boot) whose state must match. The default keeps
+    the snapshot independent of VTOYEFI contents for existing callers.
     """
+    _require(expected_secure_boot is None or isinstance(expected_secure_boot, bool),
+             "expected_secure_boot must be True, False, or None")
     with _open_image(path) as (disk, size):
-        return _inspect(disk, size, expected_style)
+        snapshot = _inspect(disk, size, expected_style)
+        if expected_secure_boot is not None:
+            snapshot["secure_boot"] = _vtoyefi_secure_boot(disk, snapshot["partitions"][1])
+            _require_secure_boot(snapshot["secure_boot"], expected_secure_boot)
+        return snapshot
 
 
-def image_snapshot(path, expected_style: str) -> dict:
+def image_snapshot(path, expected_style: str, expected_secure_boot: bool | None = None) -> dict:
     """Alias for strict inspection, suitable for equality before/after repair."""
-    return inspect_image(path, expected_style)
+    return inspect_image(path, expected_style, expected_secure_boot)
+
+
+# VTOYEFI Secure Boot files, from the official 1.1.18 ventoy.disk.img and the
+# `vtoycli partresize -s` step that Ventoy2Disk.sh -S runs (vtoycli/partresize.c,
+# secureboot_proc). Enabled x64 chain: shim BOOTX64.EFI -> Ventoy-signed
+# fbx64.efi -> grubx64_real.efi, trusted through the enrolled MOK certificate.
+# Disabling copies grubx64_real.efi over BOOTX64.EFI and deletes the shim files;
+# the same happens for IA32 when grubia32_real.efi exists. fbx64.efi is kept.
+_BOOTX64 = "/EFI/BOOT/BOOTX64.EFI"
+_GRUBX64_REAL = "/EFI/BOOT/grubx64_real.efi"
+_BOOTIA32 = "/EFI/BOOT/BOOTIA32.EFI"
+_GRUBIA32_REAL = "/EFI/BOOT/grubia32_real.efi"
+MOK_CERTIFICATE_PATH = "/ENROLL_THIS_KEY_IN_MOKMANAGER.cer"
+_SECURE_BOOT_X64 = (_GRUBX64_REAL, "/EFI/BOOT/mmx64.efi", MOK_CERTIFICATE_PATH)
+_SECURE_BOOT_IA32 = ("/EFI/BOOT/grubia32.efi", _GRUBIA32_REAL, "/EFI/BOOT/mmia32.efi")
+# Names from older payloads. 1.1.18 does not ship them, but partresize -s removes them.
+_SECURE_BOOT_LEGACY = ("/EFI/BOOT/grubx64.efi", "/EFI/BOOT/MokManager.efi")
+SECURE_BOOT_FILES = (_BOOTX64, *_SECURE_BOOT_X64, *_SECURE_BOOT_LEGACY, _BOOTIA32, *_SECURE_BOOT_IA32)
+_SECURE_BOOT_REPORTED_FILES = (*SECURE_BOOT_FILES, "/EFI/BOOT/fbx64.efi")
+# Every shim since 15.3 carries this SBAT entry; GRUB's own images do not.
+_SHIM_SBAT = re.compile(rb"shim,[0-9]+,UEFI shim")
+_FAT_FILE_LIMIT = 16 * 1024 * 1024
+_FAT_DIRECTORY_LIMIT = 1024 * 1024
+
+
+def _fat16_volume(disk, partition):
+    """Validate the VTOYEFI FAT16 boot sector and load its first FAT."""
+    base = partition["start_lba"] * SECTOR_SIZE
+    boot = _read(disk, base, SECTOR_SIZE)
+    _require(boot[510:512] == b"\x55\xaa", "VTOYEFI boot sector signature missing")
+    (bytes_per_sector, sectors_per_cluster, reserved, fats, root_entries,
+     total16, _media, fat_sectors) = struct.unpack_from("<HBHBHHBH", boot, 11)
+    total = total16 or struct.unpack_from("<I", boot, 32)[0]
+    _require(bytes_per_sector == SECTOR_SIZE and sectors_per_cluster in (1, 2, 4, 8, 16, 32, 64, 128)
+             and reserved >= 1 and fats in (1, 2) and root_entries > 0
+             and root_entries * 32 % SECTOR_SIZE == 0 and fat_sectors > 0
+             and 0 < total <= partition["sector_count"],
+             "Unsupported VTOYEFI FAT geometry")
+    root_start = reserved + fats * fat_sectors
+    data_start = root_start + root_entries * 32 // SECTOR_SIZE
+    _require(data_start < total, "VTOYEFI FAT metadata exceeds its volume")
+    clusters = (total - data_start) // sectors_per_cluster
+    _require(4085 <= clusters < 65525, "VTOYEFI is not a FAT16 volume")
+    _require(fat_sectors * SECTOR_SIZE >= (clusters + 2) * 2, "VTOYEFI FAT is too small for its clusters")
+    return {"disk": disk, "clusters": clusters, "cluster_bytes": sectors_per_cluster * SECTOR_SIZE,
+            "fat": _read(disk, base + reserved * SECTOR_SIZE, fat_sectors * SECTOR_SIZE),
+            "root_offset": base + root_start * SECTOR_SIZE, "root_bytes": root_entries * 32,
+            "data_offset": base + data_start * SECTOR_SIZE,
+            "label": boot[43:54].decode("ascii", "replace").rstrip() if boot[38] == 0x29 else ""}
+
+
+def _fat_chain(volume, first, limit):
+    chain = []
+    seen = set()
+    cluster = first
+    while True:
+        _require(2 <= cluster <= volume["clusters"] + 1 and cluster not in seen,
+                 "VTOYEFI has an invalid, free, or cyclic FAT chain")
+        seen.add(cluster)
+        chain.append(cluster)
+        _require(len(chain) * volume["cluster_bytes"] <= limit, "VTOYEFI chain exceeds the bounded read")
+        cluster, = struct.unpack_from("<H", volume["fat"], cluster * 2)
+        if cluster >= 0xFFF8:
+            return chain
+
+
+def _fat_read_chain(volume, chain):
+    """Read clusters, merging contiguous runs into single reads."""
+    data = bytearray()
+    index = 0
+    while index < len(chain):
+        run = 1
+        while index + run < len(chain) and chain[index + run] == chain[index] + run:
+            run += 1
+        offset = volume["data_offset"] + (chain[index] - 2) * volume["cluster_bytes"]
+        data += _read(volume["disk"], offset, run * volume["cluster_bytes"])
+        index += run
+    return bytes(data)
+
+
+def _fat_short_checksum(short):
+    checksum = 0
+    for value in short:
+        checksum = (((checksum & 1) << 7) + (checksum >> 1) + value) & 0xFF
+    return checksum
+
+
+def _fat_entries(raw):
+    """Directory entries with long names; deleted entries and volume labels are skipped."""
+    entries = []
+    parts, count, checksum = {}, 0, None
+    for offset in range(0, len(raw) - 31, 32):
+        entry = raw[offset:offset + 32]
+        if entry[0] == 0:
+            break
+        if entry[0] == 0xE5:
+            parts, count, checksum = {}, 0, None
+            continue
+        attributes = entry[11]
+        if (attributes & 0x3F) == 0x0F:
+            order = entry[0] & 0x1F
+            if entry[0] & 0x40:
+                parts, count, checksum = {}, order, entry[13]
+            if 1 <= order <= count and entry[13] == checksum:
+                parts[order] = entry[1:11] + entry[14:26] + entry[28:32]
+            continue
+        if attributes & 0x08:
+            parts, count, checksum = {}, 0, None
+            continue
+        short = entry[:11]
+        base, extension = short[:8].rstrip(b" "), short[8:].rstrip(b" ")
+        if base[:1] == b"\x05":
+            base = b"\xe5" + base[1:]
+        if entry[12] & 0x08:
+            base = base.lower()
+        if entry[12] & 0x10:
+            extension = extension.lower()
+        name = base.decode("cp437") + ("." + extension.decode("cp437") if extension else "")
+        if count and checksum == _fat_short_checksum(short) and set(parts) == set(range(1, count + 1)):
+            name = b"".join(parts[index] for index in range(1, count + 1)).decode("utf-16le", "replace")
+            name = name.split("\0", 1)[0]
+        parts, count, checksum = {}, 0, None
+        if name in (".", ".."):
+            continue
+        cluster, size = struct.unpack_from("<HI", entry, 26)
+        entries.append({"name": name, "directory": bool(attributes & 0x10), "cluster": cluster, "size": size})
+    return entries
+
+
+def _fat_lookup(volume, path):
+    """Return the file entry for an absolute path, case-insensitively, or None."""
+    raw = _read(volume["disk"], volume["root_offset"], volume["root_bytes"])
+    parts = PurePosixPath(path).parts[1:]
+    for index, part in enumerate(parts):
+        matches = [entry for entry in _fat_entries(raw) if entry["name"].casefold() == part.casefold()]
+        _require(len(matches) <= 1, f"VTOYEFI has duplicate entries for {path}")
+        if not matches:
+            return None
+        entry = matches[0]
+        if index == len(parts) - 1:
+            _require(not entry["directory"], f"VTOYEFI {path} is a directory, not a file")
+            return entry
+        if not entry["directory"]:
+            return None
+        raw = _fat_read_chain(volume, _fat_chain(volume, entry["cluster"], _FAT_DIRECTORY_LIMIT))
+    return None
+
+
+def _fat_read_file(volume, entry):
+    if entry["size"] == 0:
+        _require(entry["cluster"] == 0, f"Empty VTOYEFI file {entry['name']} owns clusters")
+        return b""
+    _require(entry["size"] <= _FAT_FILE_LIMIT, f"VTOYEFI file {entry['name']} exceeds the bounded read")
+    chain = _fat_chain(volume, entry["cluster"], _FAT_FILE_LIMIT + volume["cluster_bytes"])
+    _require(len(chain) == -(-entry["size"] // volume["cluster_bytes"]),
+             f"VTOYEFI file {entry['name']} size disagrees with its FAT chain")
+    return _fat_read_chain(volume, chain)[:entry["size"]]
+
+
+def _classify_secure_boot(contents):
+    present = set(contents)
+    problems = []
+    boot = contents.get(_BOOTX64)
+    shim = boot is not None and _SHIM_SBAT.search(boot) is not None
+    ia32_shim = _BOOTIA32 in contents and _SHIM_SBAT.search(contents[_BOOTIA32]) is not None
+    x64 = [path for path in _SECURE_BOOT_X64 if path in present]
+    legacy = [path for path in _SECURE_BOOT_LEGACY if path in present]
+    ia32 = [path for path in _SECURE_BOOT_IA32 if path in present]
+    if boot is None:
+        problems.append("BOOTX64.EFI is missing")
+    if shim:
+        state = "enabled"
+        missing = [path for path in _SECURE_BOOT_X64 if path not in present]
+        if missing:
+            problems.append("Shim BOOTX64.EFI without " + ", ".join(missing))
+        elif contents[_GRUBX64_REAL] == boot or _SHIM_SBAT.search(contents[_GRUBX64_REAL]):
+            problems.append("grubx64_real.efi is not Ventoy's GRUB behind the shim")
+        if ia32 or _BOOTIA32 in present:
+            missing = [path for path in (_BOOTIA32, *_SECURE_BOOT_IA32) if path not in present]
+            if missing:
+                problems.append("IA32 Secure Boot files missing: " + ", ".join(missing))
+            elif not ia32_shim or contents[_BOOTIA32] == contents[_GRUBIA32_REAL]:
+                problems.append("BOOTIA32.EFI is not a shim in front of grubia32_real.efi")
+    else:
+        state = "disabled"
+        leftovers = x64 + legacy + ia32
+        if leftovers:
+            problems.append("Secure Boot files remain beside a non-shim BOOTX64.EFI: " + ", ".join(leftovers))
+        if ia32_shim:
+            problems.append("BOOTIA32.EFI is still a shim")
+    return ("inconsistent" if problems else state), problems, shim, ia32_shim
+
+
+def _vtoyefi_secure_boot(disk, partition):
+    volume = _fat16_volume(disk, partition)
+    contents = {}
+    for path in _SECURE_BOOT_REPORTED_FILES:
+        entry = _fat_lookup(volume, path)
+        if entry is not None:
+            contents[path] = _fat_read_file(volume, entry)
+    state, problems, shim, ia32_shim = _classify_secure_boot(
+        {path: data for path, data in contents.items() if path in SECURE_BOOT_FILES})
+    files = {path: ({"size": len(contents[path]), "sha256": hashlib.sha256(contents[path]).hexdigest()}
+                    if path in contents else None) for path in _SECURE_BOOT_REPORTED_FILES}
+    return {"state": state, "enabled": {"enabled": True, "disabled": False}.get(state),
+            "volume_label": volume["label"], "bootx64_is_shim": shim, "bootia32_is_shim": ia32_shim,
+            "problems": problems, "files": files}
+
+
+def _require_secure_boot(secure_boot, expected):
+    _require(secure_boot["enabled"] is expected,
+             f"VTOYEFI Secure Boot is {secure_boot['state']}, expected "
+             f"{'enabled' if expected else 'disabled'}: {'; '.join(secure_boot['problems']) or 'no problems'}")
+
+
+def _ventoy_partitions(disk, size):
+    mbr = _read(disk, 0, SECTOR_SIZE)
+    return _inspect(disk, size, "gpt" if mbr[450] == 0xEE else "mbr")["partitions"]
+
+
+def inspect_vtoyefi_secure_boot(image_path, expected: bool | None = None) -> dict:
+    """Classify Secure Boot support in a detached Ventoy image's VTOYEFI FAT16.
+
+    Detects MBR or GPT, validates the whole Ventoy layout, and reads only
+    VTOYEFI metadata and its bootloader files. state is "enabled" (shim
+    BOOTX64.EFI with grubx64_real.efi, mmx64.efi and the MOK certificate, plus a
+    complete IA32 set when present), "disabled" (Ventoy's GRUB as BOOTX64.EFI and
+    no shim files), or "inconsistent" with the reasons in problems. Sizes and
+    SHA-256s of the relevant files are included. When expected is a bool, a
+    different state raises ValueError.
+    """
+    with _open_image(image_path) as (disk, size):
+        result = _vtoyefi_secure_boot(disk, _ventoy_partitions(disk, size)[1])
+    if expected is not None:
+        _require_secure_boot(result, expected)
+    return result
+
+
+def _der_certificate(data):
+    """Require exactly one DER SEQUENCE whose body starts with tbsCertificate."""
+    _require(len(data) >= 4 and data[0] == 0x30, "MOK certificate is not DER")
+    if data[1] < 0x80:
+        length, header = data[1], 2
+    else:
+        count = data[1] & 0x7F
+        _require(1 <= count <= 4 and len(data) > 2 + count, "MOK certificate has an invalid DER length")
+        length, header = int.from_bytes(data[2:2 + count], "big"), 2 + count
+    _require(header + length == len(data) and length > 0 and data[header] == 0x30,
+             "MOK certificate is not a single DER X.509 certificate")
+
+
+def extract_vtoyefi_mok_certificate(image_path, output_path) -> dict:
+    """Copy VTOYEFI's /ENROLL_THIS_KEY_IN_MOKMANAGER.cer to a new file.
+
+    The certificate must be one DER X.509 structure. output_path must not exist.
+    Returns {path, size, sha256}. Raises ValueError when VTOYEFI has no certificate,
+    as after Secure Boot support was disabled.
+    """
+    with _open_image(image_path) as (disk, size):
+        volume = _fat16_volume(disk, _ventoy_partitions(disk, size)[1])
+        entry = _fat_lookup(volume, MOK_CERTIFICATE_PATH)
+        _require(entry is not None, "VTOYEFI has no Ventoy MOK certificate; Secure Boot support is disabled")
+        data = _fat_read_file(volume, entry)
+    _der_certificate(data)
+    output = Path(output_path)
+    with output.open("xb") as certificate:
+        certificate.write(data)
+        certificate.flush()
+        os.fsync(certificate.fileno())
+    return {"path": str(output), "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def _check_exfat(loop):

@@ -990,5 +990,306 @@ class ClearedUnallocatedTests(unittest.TestCase):
         self.assertEqual([], self.calls)
 
 
+# VTOYEFI FAT16 fixtures, encoded directly like the exFAT fixtures above.
+SHIM_X64 = b"MZ shim x64 .sbat\0sbat,1,SBAT Version,sbat,1\nshim,4,UEFI shim,shim,1,https://github.com/rhboot/shim\n" + bytes(900)
+SHIM_IA32 = SHIM_X64.replace(b"x64", b"i32")
+GRUB_X64 = b"MZ ventoy grub x64 " * 80
+GRUB_IA32 = b"MZ ventoy grub ia32 " * 70
+MOK_INNER = b"\x30\x82\x01\x00" + bytes(range(256))
+MOK_CERT = b"\x30\x82" + struct.pack(">H", len(MOK_INNER)) + MOK_INNER
+
+
+def ventoy_efi_files(secure=True, ia32=True):
+    """The 1.1.18 VTOYEFI file set, or what `vtoycli partresize -s` leaves."""
+    files = {"/grub/grub.cfg": b"set VENTOY_VERSION=\"1.1.18\"\n", "/EFI/BOOT/BOOTAA64.EFI": b"aa64",
+             "/EFI/BOOT/fbx64.efi": b"MZ ventoy fallback", "/tool/mount.exfat-fuse_aarch64": b"tool"}
+    if secure:
+        files.update({dv._BOOTX64: SHIM_X64, dv._GRUBX64_REAL: GRUB_X64, "/EFI/BOOT/mmx64.efi": b"MZ mm x64",
+                      dv.MOK_CERTIFICATE_PATH: MOK_CERT})
+        if ia32:
+            files.update({dv._BOOTIA32: SHIM_IA32, "/EFI/BOOT/grubia32.efi": b"MZ ia32 loader",
+                          dv._GRUBIA32_REAL: GRUB_IA32, "/EFI/BOOT/mmia32.efi": b"MZ mm ia32"})
+    else:
+        files[dv._BOOTX64] = GRUB_X64
+        if ia32:
+            files[dv._BOOTIA32] = GRUB_IA32
+    return files
+
+
+def fat_short_checksum(short):
+    total = 0
+    for value in short:
+        total = ((total >> 1) | ((total & 1) << 7)) + value
+        total &= 0xFF
+    return total
+
+
+def fat_name_entries(name, attributes, cluster, size, serial):
+    base, _, extension = name.rpartition(".") if "." in name else (name, "", "")
+    plain = len(base) <= 8 and len(extension) <= 3 and all(c.isalnum() or c == "_" for c in base + extension)
+    flags = 0
+    if plain and (name.upper() == name or name.lower() == name):
+        short = base.upper().ljust(8).encode() + extension.upper().ljust(3).encode()
+        if name.lower() == name and name.upper() != name:
+            flags = (0x08 if base else 0) | (0x10 if extension else 0)
+        long_entries = b""
+    else:
+        stem = "".join(c for c in base.upper() if c.isalnum())[:6]
+        short = f"{stem}~{serial}"[:8].ljust(8).encode() + extension.upper()[:3].ljust(3).encode()
+        units = [name.encode("utf-16le")[i:i + 2] for i in range(0, len(name) * 2, 2)]
+        if len(units) % 13:
+            units.append(b"\0\0")
+        while len(units) % 13:
+            units.append(b"\xff\xff")
+        chunks = [b"".join(units[i:i + 13]) for i in range(0, len(units), 13)]
+        parts = []
+        for order, chunk in enumerate(chunks, 1):
+            entry = bytearray(32)
+            entry[0] = order | (0x40 if order == len(chunks) else 0)
+            entry[1:11], entry[11], entry[13] = chunk[:10], 0x0F, fat_short_checksum(short)
+            entry[14:26], entry[28:32] = chunk[10:22], chunk[22:26]
+            parts.append(bytes(entry))
+        long_entries = b"".join(reversed(parts))
+    entry = bytearray(32)
+    entry[:11], entry[11], entry[12] = short, attributes, flags
+    struct.pack_into("<HI", entry, 26, cluster, size)
+    return long_entries + bytes(entry)
+
+
+def fat16_volume(files, sectors=EFI_LENGTH, label=b"VTOYEFI    "):
+    """Build a 512-byte-cluster FAT16 volume with long names, like mkfs.fat and mtools."""
+    reserved, fats, root_entries = 1, 2, 512
+    root_sectors = root_entries * 32 // SECTOR
+    fat_sectors = -(-((sectors - reserved - root_sectors + 2) * 2) // SECTOR)
+    data_start = reserved + fats * fat_sectors + root_sectors
+    image = bytearray(sectors * SECTOR)
+    image[:11] = b"\xeb\x3c\x90mkfs.fat"
+    struct.pack_into("<HBHBHHBHHHII", image, 11, SECTOR, 1, reserved, fats, root_entries,
+                     sectors if sectors < 65536 else 0, 0xF8, fat_sectors, 63, 255, 0,
+                     sectors if sectors >= 65536 else 0)
+    image[36:39] = b"\x80\x00\x29"
+    image[39:43], image[43:54], image[54:62] = b"\x41\x87\x43\x1b", label, b"FAT16   "
+    image[510:512] = b"\x55\xaa"
+    fat = bytearray(fat_sectors * SECTOR)
+    struct.pack_into("<HH", fat, 0, 0xFFF8, 0xFFFF)
+    next_cluster = [2]
+
+    def allocate(data):
+        if not data:
+            return 0
+        first, count = next_cluster[0], -(-len(data) // SECTOR)
+        for index in range(count):
+            struct.pack_into("<H", fat, (first + index) * 2, 0xFFFF if index == count - 1 else first + index + 1)
+        next_cluster[0] += count
+        offset = (data_start + first - 2) * SECTOR
+        image[offset:offset + len(data)] = data
+        return first
+
+    tree = {}
+    for path, data in files.items():
+        node = tree
+        *directories, name = path.strip("/").split("/")
+        for directory in directories:
+            node = node.setdefault(directory, {})
+        node[name] = data
+
+    def directory_size(node):
+        return 64 + sum(len(fat_name_entries(name, 0, 0, 0, serial)) for serial, name in enumerate(sorted(node), 1))
+
+    def entries(node, own, parent):
+        raw = bytearray()
+        if own:
+            dot = bytearray(32)
+            dot[:11], dot[11] = b".          ", 0x10
+            struct.pack_into("<H", dot, 26, own)
+            dotdot = bytearray(32)
+            dotdot[:11], dotdot[11] = b"..         ", 0x10
+            struct.pack_into("<H", dotdot, 26, parent)
+            raw += dot + dotdot
+        else:
+            volume = bytearray(32)
+            volume[:11], volume[11] = label, 0x08
+            raw += volume
+        for serial, name in enumerate(sorted(node), 1):
+            value = node[name]
+            if isinstance(value, dict):
+                cluster = allocate(bytes(directory_size(value)))
+                entries(value, cluster, own)
+                raw += fat_name_entries(name, 0x10, cluster, 0, serial)
+            else:
+                raw += fat_name_entries(name, 0x20, allocate(value), len(value), serial)
+        if own:
+            offset = (data_start + own - 2) * SECTOR
+            image[offset:offset + len(raw)] = raw
+        return bytes(raw)
+
+    root = entries(tree, 0, 0)
+    root_offset = (reserved + fats * fat_sectors) * SECTOR
+    assert len(root) <= root_entries * 32
+    image[root_offset:root_offset + len(root)] = root
+    for copy in range(fats):
+        offset = (reserved + copy * fat_sectors) * SECTOR
+        image[offset:offset + len(fat)] = fat
+    return image, {"data_start": data_start, "fat_offset": reserved * SECTOR, "fat_sectors": fat_sectors}
+
+
+def write_vtoyefi(path, files):
+    volume, layout = fat16_volume(files)
+    put(path, EFI_START * SECTOR, volume)
+    return layout
+
+
+class VtoyefiSecureBootTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.image = self.root / "disk.img"
+
+    def make(self, files, style="mbr"):
+        make_image(self.image, style)
+        return write_vtoyefi(self.image, files)
+
+    def state(self, files, style="mbr"):
+        self.make(files, style)
+        return dv.inspect_vtoyefi_secure_boot(self.image)
+
+    def test_official_secure_boot_layout_is_enabled_for_both_styles(self):
+        for style in ("mbr", "gpt"):
+            with self.subTest(style=style):
+                self.make(ventoy_efi_files(), style)
+                result = dv.inspect_image(self.image, style, expected_secure_boot=True)
+                secure = result["secure_boot"]
+                self.assertEqual(json.loads(json.dumps(result)), result)
+                self.assertEqual(("enabled", True, [], "VTOYEFI"),
+                                 (secure["state"], secure["enabled"], secure["problems"], secure["volume_label"]))
+                self.assertTrue(secure["bootx64_is_shim"] and secure["bootia32_is_shim"])
+                self.assertEqual(secure["files"][dv._BOOTX64],
+                                 {"size": len(SHIM_X64), "sha256": hashlib.sha256(SHIM_X64).hexdigest()})
+                self.assertEqual(secure["files"][dv.MOK_CERTIFICATE_PATH]["size"], len(MOK_CERT))
+                # 1.1.18 ships neither legacy name; their absence is still reported.
+                self.assertIsNone(secure["files"]["/EFI/BOOT/grubx64.efi"])
+                self.assertIsNone(secure["files"]["/EFI/BOOT/MokManager.efi"])
+                self.assertEqual(secure, dv.inspect_vtoyefi_secure_boot(self.image, expected=True))
+                with self.assertRaisesRegex(ValueError, "Secure Boot is enabled, expected disabled"):
+                    dv.inspect_image(self.image, style, expected_secure_boot=False)
+
+    def test_existing_snapshots_do_not_read_vtoyefi(self):
+        make_image(self.image)
+        snapshot = dv.inspect_image(self.image, "gpt")
+        self.assertNotIn("secure_boot", snapshot)
+        self.assertEqual(snapshot, dv.image_snapshot(self.image, "gpt"))
+        # The blank fixture VTOYEFI only fails when Secure Boot is requested.
+        with self.assertRaisesRegex(ValueError, "VTOYEFI boot sector"):
+            dv.inspect_image(self.image, "gpt", expected_secure_boot=True)
+        with self.assertRaisesRegex(ValueError, "expected_secure_boot"):
+            dv.inspect_image(self.image, "gpt", expected_secure_boot="yes")
+
+    def test_partresize_disabled_layout_is_disabled(self):
+        for ia32 in (True, False):
+            with self.subTest(ia32=ia32):
+                secure = self.state(ventoy_efi_files(secure=False, ia32=ia32))
+                self.assertEqual(("disabled", False, []), (secure["state"], secure["enabled"], secure["problems"]))
+                self.assertFalse(secure["bootx64_is_shim"])
+                self.assertEqual(secure["files"][dv._BOOTX64]["sha256"], hashlib.sha256(GRUB_X64).hexdigest())
+                for path in (dv._GRUBX64_REAL, "/EFI/BOOT/mmx64.efi", dv.MOK_CERTIFICATE_PATH,
+                             "/EFI/BOOT/grubia32.efi", dv._GRUBIA32_REAL, "/EFI/BOOT/mmia32.efi"):
+                    self.assertIsNone(secure["files"][path])
+                # partresize -s keeps fbx64.efi.
+                self.assertIsNotNone(secure["files"]["/EFI/BOOT/fbx64.efi"])
+                self.assertEqual(dv.inspect_image(self.image, "mbr", expected_secure_boot=False)["secure_boot"], secure)
+                with self.assertRaisesRegex(ValueError, "Secure Boot is disabled, expected enabled"):
+                    dv.inspect_vtoyefi_secure_boot(self.image, expected=True)
+
+    def test_older_payload_names_are_accepted_when_enabled(self):
+        files = ventoy_efi_files()
+        files.update({"/EFI/BOOT/grubx64.efi": b"MZ older loader", "/EFI/BOOT/MokManager.efi": b"MZ older mm"})
+        self.assertEqual("enabled", self.state(files)["state"])
+
+    def test_partial_or_mixed_states_are_inconsistent(self):
+        enabled, disabled = ventoy_efi_files(), ventoy_efi_files(secure=False)
+        cases = {
+            "BOOTX64.EFI is missing": {k: v for k, v in disabled.items() if k != dv._BOOTX64},
+            "without /EFI/BOOT/grubx64_real.efi": {k: v for k, v in enabled.items() if k != dv._GRUBX64_REAL},
+            "without /ENROLL_THIS_KEY": {k: v for k, v in enabled.items() if k != dv.MOK_CERTIFICATE_PATH},
+            "not Ventoy's GRUB": {**enabled, dv._GRUBX64_REAL: SHIM_X64},
+            "remain beside a non-shim BOOTX64.EFI: /EFI/BOOT/mmx64.efi": {**disabled, "/EFI/BOOT/mmx64.efi": b"mm"},
+            "non-shim BOOTX64.EFI: /ENROLL_THIS_KEY": {**disabled, dv.MOK_CERTIFICATE_PATH: MOK_CERT},
+            "non-shim BOOTX64.EFI: /EFI/BOOT/MokManager.efi": {**disabled, "/EFI/BOOT/MokManager.efi": b"mm"},
+            "non-shim BOOTX64.EFI: /EFI/BOOT/grubia32.efi": {**disabled, "/EFI/BOOT/grubia32.efi": b"ia32"},
+            "BOOTIA32.EFI is still a shim": {**disabled, dv._BOOTIA32: SHIM_IA32},
+            "IA32 Secure Boot files missing: /EFI/BOOT/mmia32.efi":
+                {k: v for k, v in enabled.items() if k != "/EFI/BOOT/mmia32.efi"},
+            "BOOTIA32.EFI is not a shim": {**enabled, dv._BOOTIA32: GRUB_IA32},
+        }
+        for problem, files in cases.items():
+            with self.subTest(problem=problem):
+                secure = self.state(files)
+                self.assertEqual(("inconsistent", None), (secure["state"], secure["enabled"]))
+                self.assertIn(problem, "; ".join(secure["problems"]))
+                for expected in (True, False):
+                    with self.assertRaisesRegex(ValueError, "Secure Boot is inconsistent"):
+                        dv.inspect_vtoyefi_secure_boot(self.image, expected=expected)
+
+    def test_names_match_case_insensitively_through_long_and_short_entries(self):
+        # Only the long names keep lower case; mtools stores mmx64.efi as a short name with case flags.
+        files = {(path if "real" in path else path.upper()): data for path, data in ventoy_efi_files().items()}
+        self.assertEqual("enabled", self.state(files)["state"])
+
+    def test_corrupt_fat_metadata_is_rejected(self):
+        layout = self.make(ventoy_efi_files())
+        fat = EFI_START * SECTOR + layout["fat_offset"]
+        original = take(self.image, fat, 8 * SECTOR)
+        # The first allocated cluster points back to itself.
+        put(self.image, fat + 2 * 2, struct.pack("<H", 2))
+        with self.assertRaisesRegex(ValueError, "cyclic FAT chain"):
+            dv.inspect_vtoyefi_secure_boot(self.image)
+        put(self.image, fat, original)
+        self.assertEqual("enabled", dv.inspect_vtoyefi_secure_boot(self.image)["state"])
+        # A truncated chain disagrees with the recorded file size.
+        with self.image.open("rb") as disk:
+            volume = dv._fat16_volume(disk, {"start_lba": EFI_START, "sector_count": EFI_LENGTH})
+            grub = dv._fat_lookup(volume, dv._GRUBX64_REAL)
+        self.assertGreater(grub["size"], SECTOR)
+        put(self.image, fat + grub["cluster"] * 2, struct.pack("<H", 0xFFFF))
+        with self.assertRaisesRegex(ValueError, "size disagrees"):
+            dv.inspect_vtoyefi_secure_boot(self.image)
+        put(self.image, fat, original)
+        put(self.image, EFI_START * SECTOR + 22, struct.pack("<H", 1))
+        with self.assertRaisesRegex(ValueError, "FAT"):
+            dv.inspect_vtoyefi_secure_boot(self.image)
+
+    def test_fat12_and_unformatted_vtoyefi_are_rejected(self):
+        make_image(self.image)
+        volume, _ = fat16_volume(ventoy_efi_files(), sectors=4000)
+        put(self.image, EFI_START * SECTOR, volume)
+        with self.assertRaisesRegex(ValueError, "not a FAT16 volume"):
+            dv.inspect_vtoyefi_secure_boot(self.image)
+
+    def test_extracts_the_mok_certificate_exactly_once(self):
+        self.make(ventoy_efi_files(), "gpt")
+        output = self.root / "ventoy.cer"
+        result = dv.extract_vtoyefi_mok_certificate(self.image, output)
+        self.assertEqual(output.read_bytes(), MOK_CERT)
+        self.assertEqual(result, {"path": str(output), "size": len(MOK_CERT),
+                                  "sha256": hashlib.sha256(MOK_CERT).hexdigest()})
+        with self.assertRaises(FileExistsError):
+            dv.extract_vtoyefi_mok_certificate(self.image, output)
+        self.assertEqual(output.read_bytes(), MOK_CERT)
+
+    def test_missing_or_malformed_certificate_is_not_extracted(self):
+        output = self.root / "ventoy.cer"
+        self.make(ventoy_efi_files(secure=False))
+        with self.assertRaisesRegex(ValueError, "no Ventoy MOK certificate"):
+            dv.extract_vtoyefi_mok_certificate(self.image, output)
+        for data in (b"-----BEGIN CERTIFICATE-----\n", MOK_CERT + b"\0", MOK_CERT[:-1],
+                     b"\x30\x03\x02\x01\x01"):
+            with self.subTest(data=data[:8]):
+                self.make({**ventoy_efi_files(), dv.MOK_CERTIFICATE_PATH: data})
+                with self.assertRaisesRegex(ValueError, "MOK certificate"):
+                    dv.extract_vtoyefi_mok_certificate(self.image, output)
+        self.assertFalse(output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
