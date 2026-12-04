@@ -211,6 +211,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Cache pinned native build inputs
+        uses: actions/cache@v4
+        with:
+          path: .vendroid-cache/native-16kb/downloads
+          key: native-downloads-${{ hashFiles('scripts/native/source-lock.json') }}
+
       # A pinned, checked rebuild of about 20 seconds. Each Android job repeats it instead of
       # waiting for an artifact handoff, and verifies the native libraries in the APKs it packages.
       - name: Rebuild USB libraries for 16 KB pages
@@ -302,6 +308,12 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+
+      - name: Cache pinned native build inputs
+        uses: actions/cache@v4
+        with:
+          path: .vendroid-cache/native-16kb/downloads
+          key: native-downloads-${{ hashFiles('scripts/native/source-lock.json') }}
 
       - name: Rebuild USB libraries for 16 KB pages
         run: |
