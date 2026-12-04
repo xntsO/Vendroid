@@ -10,9 +10,10 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from urllib.error import HTTPError
 import zipfile
 
-from prepare import apply_jni_release_mode_patch, extract_source, replace_native_entries
+from prepare import USER_AGENT, apply_jni_release_mode_patch, extract_source, pinned_download, replace_native_entries
 from verify import ABI_MACHINES, USB_LIBRARIES, VerificationError, bundle_alignment, inspect_artifact, inspect_elf
 
 
@@ -342,6 +343,43 @@ class SourcePackagingFixtures(unittest.TestCase):
                     source.addfile(second)
                 with self.assertRaisesRegex(ValueError, "regular file|cycle"):
                     extract_source(archive, cache / "sources", cache)
+
+    def test_pinned_download_retries_rate_limits_with_user_agent_and_fails_fast_on_404(self):
+        payload = b"pinned native archive"
+        digest = hashlib.sha256(payload).hexdigest()
+        seen_agents = []
+        pauses = []
+        responses = [
+            HTTPError("https://example.test/a.aar", 429, "Too Many Requests", {"Retry-After": "7"}, None),
+            HTTPError("https://example.test/a.aar", 503, "Unavailable", {}, None),
+            io.BytesIO(payload),
+        ]
+
+        def fake_open(request, timeout):
+            seen_agents.append(request.get_header("User-agent"))
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "a.aar"
+            pinned_download("https://example.test/a.aar", digest, target, opener=fake_open, pause=pauses.append)
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(seen_agents, [USER_AGENT, USER_AGENT, USER_AGENT])
+            self.assertEqual(pauses, [7, 4])
+
+            missing_calls = 0
+
+            def not_found(request, timeout):
+                nonlocal missing_calls
+                missing_calls += 1
+                raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+            with self.assertRaises(HTTPError):
+                pinned_download("https://example.test/missing", digest, Path(directory) / "missing",
+                                opener=not_found, pause=pauses.append)
+            self.assertEqual(missing_calls, 1)
 
 
 if __name__ == "__main__":

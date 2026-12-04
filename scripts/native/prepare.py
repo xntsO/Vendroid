@@ -13,8 +13,8 @@ import subprocess
 import sys
 import tarfile
 import time
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 import zipfile
 
 from verify import inspect_elf, sha256_file
@@ -24,15 +24,28 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIRECTORY.parents[1]
 MAVEN_BASE = "https://repo.maven.apache.org/maven2/me/jahnen/libaums"
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+USER_AGENT = "Vendroid-Native-Build/1.0"
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+DOWNLOAD_ATTEMPTS = 5
+MAX_RETRY_AFTER_SECONDS = 30
 
 
-def pinned_download(url, expected_sha256, destination):
+def _retry_delay(error, attempt):
+    if isinstance(error, HTTPError) and error.headers is not None:
+        header = error.headers.get("Retry-After")
+        if header is not None and header.strip().isdigit():
+            return min(MAX_RETRY_AFTER_SECONDS, max(1, int(header.strip())))
+    return 2 ** (attempt + 1)
+
+
+def pinned_download(url, expected_sha256, destination, *, opener=urlopen, pause=time.sleep):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_file() and sha256_file(destination) == expected_sha256:
         return destination
-    for attempt in range(3):
+    for attempt in range(DOWNLOAD_ATTEMPTS):
         try:
-            with urlopen(url, timeout=90) as response:
+            request = Request(url, headers={"User-Agent": USER_AGENT})
+            with opener(request, timeout=90) as response:
                 data = response.read(MAX_DOWNLOAD_BYTES + 1)
             if len(data) > MAX_DOWNLOAD_BYTES:
                 raise ValueError(f"Pinned download exceeds the size limit: {url}")
@@ -41,10 +54,14 @@ def pinned_download(url, expected_sha256, destination):
                 raise ValueError(f"Pinned download checksum mismatch: {url}")
             destination.write_bytes(data)
             return destination
-        except (URLError, TimeoutError, OSError):
-            if attempt == 2:
+        except HTTPError as error:
+            if error.code not in RETRYABLE_HTTP_STATUSES or attempt == DOWNLOAD_ATTEMPTS - 1:
                 raise
-            time.sleep(attempt + 1)
+            pause(_retry_delay(error, attempt))
+        except (URLError, TimeoutError, OSError) as error:
+            if attempt == DOWNLOAD_ATTEMPTS - 1:
+                raise
+            pause(_retry_delay(error, attempt))
     raise RuntimeError("Download did not complete")
 
 
