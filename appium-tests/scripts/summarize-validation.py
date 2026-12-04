@@ -109,12 +109,27 @@ def large_drive_passed(report, profile, controller, commit, base_version):
     return report.get("blocked_without_writes") is True and "simulated_large_drive" not in report
 
 
+def clear_ventoy_passed(report, profile, controller, commit, base_version):
+    if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
+        return False
+    if report["installed"].get("style") != profile.layout:
+        return False
+    exfat, unallocated = report["exfat"], report["unallocated"]
+    exfat_ok = (exfat.get("style") == "mbr" and exfat["partition"].get("start_lba") == 2048
+                and isinstance(exfat.get("round_trip_files"), list) and len(exfat["round_trip_files"]) > 0)
+    unallocated_ok = (unallocated.get("checked_old_vtoyefi") is True
+                      and unallocated.get("sfdisk") == "no partition table"
+                      and unallocated.get("blkid") == "no signature")
+    return (exfat_ok and unallocated_ok and report.get("exfat_rescan") == "existing-partitions"
+            and report.get("unallocated_rescan") == "ready-to-install")
+
+
 def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[str, bool]:
     expected_commit = expected_commit or os.environ.get("GITHUB_SHA")
     base_version = base_version or os.environ.get("VENDROID_VERSION", "0.2.0")
     rows = ["# Vendroid automated validation", "",
-            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy |",
-            "|---|---|---|---|---|"]
+            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | Clear Ventoy |",
+            "|---|---|---|---|---|---|"]
     passed = True
     commits = set()
     for profile in PROFILES.values():
@@ -123,6 +138,7 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
             evidence = directory / "validation"
             lifecycle_ok = False
             large_result = "Not scheduled"
+            clear_result = "Not scheduled"
             commit = None
             try:
                 commit = (directory / "commit.txt").read_text(encoding="utf-8").strip()
@@ -144,9 +160,18 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                     large_ok = False
                     large_result = "Missing or incomplete"
                 passed = passed and large_ok
+                try:
+                    clear_ok = commit is not None and clear_ventoy_passed(
+                        read_report(evidence / "clear-ventoy.json"), profile, controller, commit, base_version,
+                    )
+                    clear_result = "Pass: exFAT and unallocated" if clear_ok else "FAIL / incomplete"
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    clear_ok = False
+                    clear_result = "Missing or incomplete"
+                passed = passed and clear_ok
             passed = passed and lifecycle_ok
             rows.append(f"| {profile.channel} | {profile.layout.upper()} | {controller} | "
-                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} |")
+                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {clear_result} |")
     passed = passed and len(commits) == 1
     rows.extend(["", f"Overall: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
                  "All results above use virtual disks and emulated firmware. They do not establish physical USB, "

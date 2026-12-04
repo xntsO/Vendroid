@@ -18,6 +18,7 @@ from vendroid.fixtures import appium_service, driver, qemu
 from vendroid.disk_validation import (
     inspect_image, mounted_data_partition, create_preservation_files,
     verify_preservation_files, damage_gpt_header, seed_payload,
+    verify_cleared_exfat, verify_cleared_unallocated,
 )
 from vendroid.firmware_validation import (
     linux_boot_required, prepare_boot_files, prepare_linux_boot_files, remove_linux_boot_files,
@@ -385,6 +386,104 @@ def test_large_sparse_drive_policy(driver, validation_drive):
         result = {"passed": True, "simulated_large_drive": result}
     evidence.mkdir(parents=True, exist_ok=True)
     (evidence / "large-drive.json").write_text(json.dumps({**identity, **result}, indent=2), encoding="utf-8")
+
+
+def install_with_profile(driver, profile, label):
+    app.open_ventoy_advanced_options(driver)
+    app.configure_ventoy_options(driver, label, 1, "64 KiB", partition_style=profile.partition_style)
+    app.confirm_write_image(driver)
+    app.skip_lay_flat_sheet(driver)
+    app.wait_for_success(driver, timeout=240)
+
+
+def clear_ventoy(driver, mode_tag, expected_result):
+    wait_for_element(driver, '//*[@resource-id="ventoyClearButton"]', timeout=30).click()
+    warning = wait_for_element(driver, '//*[@resource-id="ventoyClearWarning"]', timeout=15)
+    assert "will be erased" in warning.get_attribute("text"), "Clear Ventoy must warn before erasing"
+    wait_for_element(driver, f'//*[@resource-id="{mode_tag}"]', timeout=15).click()
+    wait_for_element(driver, '//*[@resource-id="ventoyClearConfirmButton"]', timeout=15).click()
+    app.skip_lay_flat_sheet(driver)
+    app.wait_for_success(driver, timeout=240)
+    outcome = wait_for_element(driver, '//*[@resource-id="ventoyClearedDescription"]', timeout=15)
+    assert expected_result in outcome.get_attribute("text")
+
+
+def assert_clear_not_offered(driver, write_enabled):
+    button = wait_for_element(driver, '//*[@resource-id="writeImageButton"]', timeout=15)
+    assert button.get_attribute("enabled") == ("true" if write_enabled else "false")
+    assert not driver.find_elements("xpath", '//*[@resource-id="ventoyClearButton"]'), \
+        "Clear Ventoy must only be offered for a recognized Ventoy drive"
+
+
+@pytest.mark.qemu
+# Each channel clears its own install layout once; xHCI keeps the two installs fast.
+@pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
+                    reason="Clear Ventoy runs once per channel on xHCI")
+def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
+    drive = validation_drive
+    profile = configured_profile()
+    style = profile.layout
+    evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
+    evidence.mkdir(parents=True, exist_ok=True)
+    report = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus}
+    report_path = evidence / "clear-ventoy.json"
+
+    def save():
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    app.tap_install_ventoy(driver)
+    app.select_first_usb_device_if_multiple(driver)
+    app.grant_usb_permission(driver)
+    install_with_profile(driver, profile, "CLEARME")
+    drive.detach()
+    report["installed"] = inspect_image(drive.path, style)
+    save()
+
+    drive.attach()
+    restart_and_scan(driver)
+    assert_detected_version(driver, os.environ["VENTOY_VERSION"])
+    clear_ventoy(driver, "ventoyClearModeExFat", "exFAT partition")
+    drive.detach()
+    # Drives up to 2 TiB get MBR, which every OS reads, whatever Ventoy's layout was.
+    report["exfat"] = verify_cleared_exfat(drive.path)
+    assert report["exfat"]["style"] == "mbr"
+    save()
+
+    drive.attach()
+    restart_and_scan(driver)
+    wait_for_element(driver, '//*[contains(@text,"already has partitions")]', timeout=30)
+    assert_clear_not_offered(driver, write_enabled=False)
+    report["exfat_rescan"] = "existing-partitions"
+    save()
+
+    # Only Force install may replace the exFAT partition with Ventoy again.
+    driver.terminate_app(package_name)
+    driver.activate_app(package_name)
+    wait_for_element(driver, '//*[@text="Force install"]/ancestor-or-self::*[@clickable="true"][1]',
+                     timeout=15).click()
+    app.select_first_usb_device_if_multiple(driver)
+    app.grant_usb_permission(driver)
+    install_with_profile(driver, profile, "CLEARME")
+    drive.detach()
+    reinstalled = inspect_image(drive.path, style)
+
+    drive.attach()
+    restart_and_scan(driver)
+    assert_detected_version(driver, os.environ["VENTOY_VERSION"])
+    clear_ventoy(driver, "ventoyClearModeUnallocated", "unallocated")
+    drive.detach()
+    # The reinstalled layout locates the old VTOYEFI partition, which must be wiped too.
+    report["unallocated"] = verify_cleared_unallocated(drive.path, reinstalled)
+    save()
+
+    drive.attach()
+    restart_and_scan(driver)
+    wait_for_element(driver, '//*[contains(@text,"Ready to install Ventoy")]', timeout=30)
+    assert_clear_not_offered(driver, write_enabled=True)
+    driver.terminate_app(package_name)
+    report["unallocated_rescan"] = "ready-to-install"
+    report["passed"] = True
+    save()
 
 
 @pytest.mark.qemu

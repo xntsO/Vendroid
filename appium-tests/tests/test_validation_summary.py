@@ -79,6 +79,16 @@ class ValidationSummaryTest(unittest.TestCase):
                     else:
                         large["blocked_without_writes"] = True
                     self.write(evidence / "large-drive.json", large)
+                    self.write(evidence / "clear-ventoy.json", {
+                        **identity, "layout": profile.layout,
+                        "installed": {"style": profile.layout},
+                        "exfat": {"style": "mbr", "partition": {"start_lba": 2048},
+                                  "round_trip_files": ["vendroid-preservation/readme.txt"]},
+                        "exfat_rescan": "existing-partitions",
+                        "unallocated": {"checked_old_vtoyefi": True, "sfdisk": "no partition table",
+                                        "blkid": "no signature"},
+                        "unallocated_rescan": "ready-to-install",
+                    })
 
     @staticmethod
     def write(path, value):
@@ -93,7 +103,9 @@ class ValidationSummaryTest(unittest.TestCase):
     def test_complete_matrix_passes_with_relocated_boot_logs(self):
         text, passed = self.result()
         self.assertTrue(passed)
-        self.assertIn("| gpt-candidate | GPT | xhci | Pass | Pass: blocked without writes |", text)
+        self.assertIn("| gpt-candidate | GPT | xhci | Pass | Pass: blocked without writes | "
+                      "Pass: exFAT and unallocated |", text)
+        self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled |", text)
 
     def test_missing_candidate_lifecycle_blocks_validation(self):
         self.path("lifecycle.json").unlink()
@@ -213,6 +225,46 @@ class ValidationSummaryTest(unittest.TestCase):
         report["simulated_large_drive"]["size_bytes"] = 256 * 1024**2
         self.write(path, report)
         self.assertFalse(self.result()[1])
+
+    def test_missing_clear_ventoy_result_blocks_validation(self):
+        for channel in summary.PROFILES:
+            with self.subTest(channel=channel):
+                path = self.path("clear-ventoy.json", channel=channel)
+                original = path.read_bytes()
+                path.unlink()
+                text, passed = self.result()
+                self.assertFalse(passed)
+                self.assertIn("Missing or incomplete |\n", text)
+                path.write_bytes(original)
+        self.assertTrue(self.result()[1])
+
+    def test_clear_ventoy_requires_both_verified_outcomes(self):
+        path = self.path("clear-ventoy.json")
+        original = path.read_bytes()
+        cases = (
+            ("passed", False), ("layout", "mbr"), ("commit", "b" * 40), ("usb_bus", "uhci.0"),
+            ("installed", {"style": "mbr"}),
+            ("exfat", {"style": "gpt", "partition": {"start_lba": 2048}, "round_trip_files": ["a"]}),
+            ("exfat", {"style": "mbr", "partition": {"start_lba": 4096}, "round_trip_files": ["a"]}),
+            ("exfat", {"style": "mbr", "partition": {"start_lba": 2048}, "round_trip_files": []}),
+            ("exfat_rescan", "ventoy"),
+            ("unallocated", {"checked_old_vtoyefi": False, "sfdisk": "no partition table",
+                             "blkid": "no signature"}),
+            ("unallocated", {"checked_old_vtoyefi": True, "sfdisk": "skipped", "blkid": "no signature"}),
+            ("unallocated", {"checked_old_vtoyefi": True, "sfdisk": "no partition table"}),
+            ("unallocated_rescan", "existing-partitions"),
+            ("unallocated", None),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                self.write(path, {**json.loads(original), field: value})
+                self.assertFalse(self.result()[1])
+        path.write_bytes(original)
+        self.assertTrue(self.result()[1])
+
+    def test_uhci_does_not_require_clear_ventoy(self):
+        self.assertFalse(self.path("clear-ventoy.json", controller="uhci").exists())
+        self.assertTrue(self.result()[1])
 
     def test_malformed_reports_fail_without_crashing(self):
         path = self.path("lifecycle.json")
