@@ -70,7 +70,7 @@ Download the workflow artifacts. They retain APKs, unit/lint reports, JUnit, pac
 
 Failed Android tests also attempt to save a screenshot and UI XML under `validation/failure-screens/`. Firmware failures save a QEMU screen capture when available. Logs remain available if screen capture fails.
 
-An intentionally skipped second large-drive controller case avoids repeating the same capacity test. Existing `legacy_etchdroid` tests remain excluded because they exercise the inherited raw-image flow. CI does not claim those interruption cases passed.
+An intentionally skipped second large-drive controller case avoids repeating the same capacity test. The inherited EtchDroid raw-image tests, including their unplug cases, were removed because Vendroid no longer offers that flow. CI makes no claim about a disconnect during a write.
 
 ## Small physical release check
 
