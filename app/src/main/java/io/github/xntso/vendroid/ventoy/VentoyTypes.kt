@@ -75,6 +75,7 @@ data class VentoyDiskInfo(
     val reservedSpaceBytes: Long,
     val partitionStyle: VentoyPartitionStyle = VentoyPartitionStyle.Mbr,
     val needsRepair: Boolean = false,
+    val secureBootEnabled: Boolean? = null,
 )
 
 internal object VentoyDiskLayout {
