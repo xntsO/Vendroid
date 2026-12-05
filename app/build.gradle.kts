@@ -192,6 +192,11 @@ android {
             it.maxHeapSize = "4g"
             it.systemProperty("robolectric.dependency.proxy.host", project.findProperty("systemProp.https.proxyHost") ?: System.getenv("ROBOLECTRIC_PROXY_HOST"))
             it.systemProperty("robolectric.dependency.proxy.port", project.findProperty("systemProp.https.proxyPort") ?: System.getenv("ROBOLECTRIC_PROXY_PORT"))
+            val robolectricRepoUrl = project.findProperty("robolectric.dependency.repo.url")?.toString()
+                ?: System.getenv("ROBOLECTRIC_DEPENDENCY_REPO_URL")
+            if (!robolectricRepoUrl.isNullOrBlank()) {
+                it.systemProperty("robolectric.dependency.repo.url", robolectricRepoUrl)
+            }
         }
     }
 }
