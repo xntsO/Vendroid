@@ -381,6 +381,11 @@ class ValidationSummaryTest(unittest.TestCase):
                 negative.write_bytes(kept_negative)
         positive.unlink()
         self.assertFalse(self.result()[1])
+        positive.write_bytes(kept_positive)
+        # Without a visible refusal, the negative control must have run to its deadline.
+        negative.write_text("BdsDxe: loading Boot0001\n", encoding="utf-8")
+        self.change_secure_boot(lambda report: report["boot"]["checks"]["negative"].update(timed_out=True))
+        self.assertTrue(self.result()[1])
 
     def test_missing_or_tampered_secure_boot_policy_blocks_validation(self):
         for channel in summary.PROFILES:
@@ -398,11 +403,6 @@ class ValidationSummaryTest(unittest.TestCase):
         self.write(preview_path, report)
         self.assertFalse(self.result()[1])
         preview_path.write_bytes(kept)
-        self.assertTrue(self.result()[1])
-        positive.write_bytes(kept_positive)
-        # Without a visible refusal, the negative control must have run to its deadline.
-        negative.write_text("BdsDxe: loading Boot0001\n", encoding="utf-8")
-        self.change_secure_boot(lambda report: report["boot"]["checks"]["negative"].update(timed_out=True))
         self.assertTrue(self.result()[1])
 
     def test_uhci_does_not_require_secure_boot(self):

@@ -1,6 +1,7 @@
 package io.github.xntso.vendroid.ventoy
 
 import io.github.xntso.vendroid.MemoryBufferBlockDeviceDriver
+import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -138,6 +139,57 @@ class VentoySecureBootTest {
                 assertFalse(fat.fileExists("/EFI/BOOT/grubx64_real.efi"))
                 assertFalse(fat.fileExists("/ENROLL_THIS_KEY_IN_MOKMANAGER.cer"))
             }
+        }
+    }
+
+    @Test
+    fun `streaming fallback still catches BOOTX64 payload corruption when Secure Boot is off`() {
+        val payload = syntheticSecureBootPayload("1.1.18")
+        val plan = VentoyDiskLayout.plan(
+            diskSizeBytes = DISK_BYTES,
+            blockSize = 512,
+            payloadVersion = payload.version,
+            partitionStyle = VentoyPartitionStyle.Gpt,
+        )
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(DISK_BYTES, 512))
+        val corruptingDevice = object : RawBlockDevice {
+            override val sizeBytes: Long get() = backing.sizeBytes
+            override val blockSize: Int get() = backing.blockSize
+
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                backing.read(offset, destination, destinationOffset, length)
+            }
+
+            override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+                backing.write(offset, source, sourceOffset, length)
+            }
+
+            override fun flush() {
+                backing.flush()
+                // Flip one bit inside the promoted BOOTX64.EFI payload right before verification.
+                val fat = Fat16Reader(backing, plan.partition2StartSector)
+                val bootX64 = fat.findEntry("/EFI/BOOT/BOOTX64.EFI")!!
+                val bootX64Offset = (
+                    plan.partition2StartSector +
+                        fat.firstDataSector +
+                        (bootX64.firstCluster - 2L) * fat.sectorsPerCluster
+                    ) * fat.bytesPerSector
+                val byte = backing.readBytes(bootX64Offset + 64, 1)
+                byte[0] = (byte[0].toInt() xor 0x01).toByte()
+                backing.write(bootX64Offset + 64, byte)
+            }
+        }
+
+        val installer = VentoyInstaller(payload, scratchDir = null)
+        assertThrows<VentoyVerificationFailedException> {
+            installer.install(
+                device = corruptingDevice,
+                options = VentoyInstallOptions(
+                    forceInstall = true,
+                    partitionStyle = VentoyPartitionStyle.Gpt,
+                    secureBoot = false,
+                ),
+            )
         }
     }
 
