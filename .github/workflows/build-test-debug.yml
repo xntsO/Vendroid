@@ -327,7 +327,15 @@ jobs:
             --output ".vendroid-cache/ventoy-${VENTOY_VERSION}-linux.tar.gz" \
             "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
 
+      - name: Cache Robolectric Android SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Unit tests
+        env:
+          ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2
         run: ./gradlew verifyDependencyLicenses testFossDebugUnitTest
 
       - name: Build debug APK and lint

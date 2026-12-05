@@ -1338,6 +1338,19 @@ private fun VentoyDriveStatus(
         }
         VentoyDriveState.NotApplicable -> Unit
     }
+    if (state.hasRecognizedVentoy && state.installedSecureBootEnabled != null) {
+        Text(
+            modifier = Modifier.appiumTag("ventoySecureBootStatus"),
+            text = stringResource(
+                if (state.installedSecureBootEnabled) {
+                    R.string.secure_boot_status_enabled
+                } else {
+                    R.string.secure_boot_status_disabled
+                },
+            ),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
 }
 
 @Composable
@@ -1462,11 +1475,11 @@ private fun ventoyOptionsSummary(options: VentoyJobOptions): String {
         cluster,
         reserved,
     )
-    return if (options.smallUsbTransfers) {
-        "$summary · ${stringResource(R.string.small_usb_transfers)}"
-    } else {
-        summary
+    val extras = buildList {
+        if (!options.secureBoot) add(stringResource(R.string.secure_boot_disabled))
+        if (options.smallUsbTransfers) add(stringResource(R.string.small_usb_transfers))
     }
+    return if (extras.isEmpty()) summary else "$summary · ${extras.joinToString(" · ")}"
 }
 
 @Composable
@@ -1581,6 +1594,9 @@ fun VentoyAdvancedOptionsBottomSheet(
     }
     var clusterSize by rememberSaveable(options) { mutableStateOf(options.clusterSize) }
     var partitionStyle by rememberSaveable(options) { mutableStateOf(options.partitionStyle) }
+    var secureBoot by rememberSaveable(options) {
+        mutableStateOf(if (BuildConfig.SECURE_BOOT_TOGGLE_ENABLED) options.secureBoot else true)
+    }
     var smallUsbTransfers by rememberSaveable(options) { mutableStateOf(options.smallUsbTransfers) }
     var clusterMenuOpen by remember { mutableStateOf(false) }
     var unitMenuOpen by remember { mutableStateOf(false) }
@@ -1751,6 +1767,31 @@ fun VentoyAdvancedOptionsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.secure_boot), fontWeight = FontWeight.Bold)
+                    Text(
+                        stringResource(
+                            if (BuildConfig.SECURE_BOOT_TOGGLE_ENABLED) {
+                                R.string.secure_boot_description
+                            } else {
+                                R.string.secure_boot_toggle_preview_only
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Switch(
+                    modifier = Modifier.appiumTag("ventoySecureBootSwitch"),
+                    checked = secureBoot,
+                    enabled = BuildConfig.SECURE_BOOT_TOGGLE_ENABLED,
+                    onCheckedChange = { secureBoot = it },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.small_usb_transfers), fontWeight = FontWeight.Bold)
                     Text(
                         stringResource(R.string.small_usb_transfers_description),
@@ -1793,6 +1834,7 @@ fun VentoyAdvancedOptionsBottomSheet(
                                 },
                                 clusterSize = clusterSize,
                                 partitionStyle = partitionStyle,
+                                secureBoot = if (BuildConfig.SECURE_BOOT_TOGGLE_ENABLED) secureBoot else true,
                                 smallUsbTransfers = smallUsbTransfers,
                             ),
                         )

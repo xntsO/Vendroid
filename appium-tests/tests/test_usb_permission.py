@@ -28,9 +28,11 @@ class PermissionTrace:
             return [self.granted] if self.frame[0] else []
         if value == '//*[@resource-id="writeImageButton"]':
             return [self.confirmation] if len(self.frame) > 2 else []
-        if value == '//*[@resource-id="ventoyInstallPartitionStyleButton"]':
+        if value == actions._POST_SCAN_CONTROL_XPATH:
             return [self.install_selector] if len(self.frame) > 3 and self.frame[3] else []
-        return [self.ok] if self.frame[1] else []
+        if value == '//*[@package="com.android.systemui" and @resource-id="android:id/button1" and @text="OK"]':
+            return [self.ok] if self.frame[1] else []
+        raise AssertionError(f"Unexpected USB permission XPath: {value}")
 
     def until(self, predicate):
         for frame in self.frames:
@@ -200,6 +202,15 @@ class UsbPermissionTest(unittest.TestCase):
         with self.assertRaises(TimeoutException):
             self.grant(trace)
         trace.ok.click.assert_called_once()
+
+    def test_post_scan_xpath_covers_recognized_ventoy_controls(self):
+        for tag in (
+            "ventoyInstallPartitionStyleButton",
+            "ventoySecureBootStatus",
+            "ventoyClearButton",
+            "ventoyRequiresPreview",
+        ):
+            self.assertIn(f'@resource-id="{tag}"', actions._POST_SCAN_CONTROL_XPATH)
 
 
 if __name__ == "__main__":

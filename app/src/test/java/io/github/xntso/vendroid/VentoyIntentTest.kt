@@ -208,4 +208,22 @@ class VentoyIntentTest {
             intent.safeParcelableExtra<VentoyJobOptions>(Intents.EXTRA_VENTOY_OPTIONS),
         )
     }
+
+    @Test
+    fun `install options default Secure Boot on and carry Secure Boot off through intents`() {
+        assertTrue(VentoyJobOptions().secureBoot)
+        assertTrue(VentoyJobOptions().toInstallOptions().secureBoot)
+
+        val options = VentoyJobOptions(forceInstall = true, secureBoot = false)
+        assertFalse(options.toInstallOptions().secureBoot)
+
+        val intent = getStartVentoyInstallJobIntent(
+            destDevice = device,
+            jobId = 43,
+            forceInstall = true,
+            ventoyOptions = options,
+        )
+        val parsed = intent.safeParcelableExtra<VentoyJobOptions>(Intents.EXTRA_VENTOY_OPTIONS)!!
+        assertFalse(parsed.secureBoot)
+    }
 }

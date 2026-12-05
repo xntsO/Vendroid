@@ -49,6 +49,7 @@ def configure_ventoy_options(
     cluster_size: str,
     partition_style: str | None = None,
     small_usb_transfers: bool = False,
+    secure_boot: bool | None = None,
 ):
     if partition_style is not None:
         partition_button = wait_for_element(driver, '//*[@resource-id="ventoyPartitionStyleButton"]')
@@ -72,6 +73,14 @@ def configure_ventoy_options(
     )
     WebDriverWait(driver, 5).until(lambda _: reserve_field.get_attribute("text") == str(reserved_mib))
 
+    if secure_boot is not None:
+        _scroll_advanced_options_to(driver, "ventoySecureBootSwitch")
+        sb_switch = wait_for_element(driver, '//*[@resource-id="ventoySecureBootSwitch"]')
+        if (sb_switch.get_attribute("checked") == "true") != secure_boot:
+            sb_switch.click()
+        WebDriverWait(driver, 5).until(
+            lambda _: (sb_switch.get_attribute("checked") == "true") == secure_boot
+        )
     _scroll_advanced_options_to(driver, "ventoySmallUsbTransfersSwitch")
     transfers_switch = wait_for_element(driver, '//*[@resource-id="ventoySmallUsbTransfersSwitch"]')
     if (transfers_switch.get_attribute("checked") == "true") != small_usb_transfers:
@@ -85,6 +94,17 @@ def configure_ventoy_options(
     WebDriverWait(driver, 5).until(
         lambda _: ("Smaller USB transfers" in summary.get_attribute("text")) == small_usb_transfers
     )
+    if secure_boot is not None:
+        WebDriverWait(driver, 5).until(
+            lambda _: ("Secure Boot off" in summary.get_attribute("text")) == (not secure_boot)
+        )
+
+
+def assert_secure_boot_toggle_locked(driver: Remote):
+    _scroll_advanced_options_to(driver, "ventoySecureBootSwitch")
+    sb_switch = wait_for_element(driver, '//*[@resource-id="ventoySecureBootSwitch"]')
+    assert sb_switch.get_attribute("checked") == "true", "Secure Boot must default to enabled"
+    assert sb_switch.get_attribute("enabled") == "false", "Secure Boot toggle must stay locked outside Preview"
 
 
 def select_first_usb_device_if_multiple(driver: Remote, timeout: int = 15):
@@ -115,6 +135,14 @@ def grant_usb_permission(driver: Remote):
     get_wait(driver, 15).until(_complete_usb_permission)
 
 
+_POST_SCAN_CONTROL_XPATH = (
+    '//*[@resource-id="ventoyInstallPartitionStyleButton" '
+    'or @resource-id="ventoySecureBootStatus" '
+    'or @resource-id="ventoyClearButton" '
+    'or @resource-id="ventoyRequiresPreview"]'
+)
+
+
 def _complete_usb_permission(driver: Remote) -> bool:
     if any(element.is_displayed() for element in driver.find_elements(
         "xpath", '//*[@content-desc="Permission granted"]',
@@ -125,10 +153,12 @@ def _complete_usb_permission(driver: Remote) -> bool:
     if any(element.is_displayed() and element.get_attribute("enabled") == "true"
            for element in driver.find_elements("xpath", '//*[@resource-id="writeImageButton"]')):
         return True
-    # This selector appears only after a permission-backed USB scan succeeds.
-    # Large drives still require GPT selection before the Install footer enables.
+    # These controls appear only after a permission-backed USB scan succeeds.
+    # Large drives still require GPT selection and newer Ventoy installs block
+    # the primary footer action, while the extra Secure Boot status line can
+    # push the permission checkmark below the scroll viewport.
     if any(element.is_displayed() for element in driver.find_elements(
-        "xpath", '//*[@resource-id="ventoyInstallPartitionStyleButton"]',
+        "xpath", _POST_SCAN_CONTROL_XPATH,
     )):
         return True
     for button in driver.find_elements(

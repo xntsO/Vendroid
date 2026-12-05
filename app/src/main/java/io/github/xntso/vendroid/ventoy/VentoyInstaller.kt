@@ -8,6 +8,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.SecureRandom
 
 class VentoyInstaller(
@@ -35,9 +36,6 @@ class VentoyInstaller(
         options: VentoyInstallOptions = VentoyInstallOptions(),
         onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyInstallPlan {
-        require(options.secureBoot) {
-            "Secure Boot is always enabled in this version."
-        }
         options.validate()
 
         onProgress(VentoyInstallProgress(VentoyInstallStage.ValidatingPayload))
@@ -47,7 +45,7 @@ class VentoyInstaller(
         if (!options.forceInstall && scanner.hasAnyPartition(device)) {
             throw IllegalStateException("The USB drive already has a partition table. Use force install to overwrite it.")
         }
-        prepareWritableImages(plan).use { prepared ->
+        prepareWritableImages(plan, options.secureBoot).use { prepared ->
             onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
             onMediaMutating()
             zeroInstallAreas(device)
@@ -89,6 +87,12 @@ class VentoyInstaller(
 
     fun upgrade(
         device: RawBlockDevice,
+        onProgress: (VentoyInstallProgress) -> Unit = {},
+    ): VentoyDiskInfo = upgrade(device, secureBoot = null, onProgress = onProgress)
+
+    fun upgrade(
+        device: RawBlockDevice,
+        secureBoot: Boolean?,
         onProgress: (VentoyInstallProgress) -> Unit = {},
     ): VentoyDiskInfo {
         onProgress(VentoyInstallProgress(VentoyInstallStage.ValidatingPayload))
@@ -148,7 +152,8 @@ class VentoyInstaller(
             onProgress(VentoyInstallProgress(VentoyInstallStage.Complete))
             return scanner.scan(device) ?: diskInfo.copy(needsRepair = false)
         }
-        prepareWritableImages(plan).use { prepared ->
+        val targetSecureBoot = secureBoot ?: (diskInfo.secureBootEnabled != false)
+        prepareWritableImages(plan, targetSecureBoot).use { prepared ->
             val preservedCoreTail = device.readBytes(
                 CORE_TAIL_START_SECTOR * VentoyDiskLayout.SECTOR_SIZE,
                 CORE_TAIL_SECTOR_COUNT * VentoyDiskLayout.SECTOR_SIZE,
@@ -191,7 +196,10 @@ class VentoyInstaller(
      * Validates and decompresses payload images before touching the drive so subsequent write and
      * verify passes do not re-run XZ decompression. Falls back to streaming if staging fails.
      */
-    private fun prepareWritableImages(plan: VentoyInstallPlan): PreparedPayloads {
+    private fun prepareWritableImages(
+        plan: VentoyInstallPlan,
+        secureBoot: Boolean,
+    ): PreparedPayloads {
         require(payload.bootImage().size >= VentoyDiskLayout.SECTOR_SIZE) {
             "boot.img must contain at least one 512-byte sector"
         }
@@ -203,8 +211,22 @@ class VentoyInstaller(
             require(ventoyBytes == expectedVentoyBytes) {
                 "Ventoy disk image decompressed to $ventoyBytes bytes."
             }
+        } else if (!secureBoot) {
+            try {
+                FileRawBlockDevice(stagedVentoyDisk).use { stagedDevice ->
+                    VentoySecureBoot.disable(stagedDevice, 0L)
+                }
+            } catch (error: Throwable) {
+                stagedVentoyDisk.delete()
+                throw error
+            }
         }
-        return PreparedPayloads(coreBytes, stagedVentoyDisk)
+        return PreparedPayloads(
+            coreBytes = coreBytes,
+            stagedVentoyDisk = stagedVentoyDisk,
+            secureBoot = secureBoot,
+            secureBootPatchedInStage = !secureBoot && stagedVentoyDisk != null,
+        )
     }
 
     private fun readCoreImage(plan: VentoyInstallPlan): ByteArray {
@@ -291,7 +313,19 @@ class VentoyInstaller(
     private inner class PreparedPayloads(
         val coreBytes: ByteArray,
         private val stagedVentoyDisk: File?,
+        val secureBoot: Boolean,
+        val secureBootPatchedInStage: Boolean,
     ) : Closeable {
+        private val recordedSecureBootPatches = mutableListOf<PayloadReplacement>()
+
+        val secureBootPatches: List<PayloadReplacement>
+            get() = recordedSecureBootPatches
+
+        fun recordSecureBootPatches(patches: List<PayloadReplacement>) {
+            recordedSecureBootPatches.clear()
+            recordedSecureBootPatches += patches
+        }
+
         fun openCoreImage(): InputStream = ByteArrayInputStream(coreBytes)
 
         fun openVentoyDiskImage(): InputStream {
@@ -472,6 +506,12 @@ class VentoyInstaller(
                 onProgress = onProgress,
             )
         }
+        if (!prepared.secureBoot && !prepared.secureBootPatchedInStage) {
+            val partitionBaseOffset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE
+            val recorder = PatchRecordingRawBlockDevice(device, partitionBaseOffset)
+            VentoySecureBoot.disable(recorder, plan.partition2StartSector)
+            prepared.recordSecureBootPatches(recorder.patches)
+        }
     }
 
     private fun copyToDevice(
@@ -577,14 +617,16 @@ class VentoyInstaller(
                 } else {
                     null
                 },
-                replacement = preservedCoreTail?.let { bytes ->
-                    PayloadReplacement(
-                        byteOffset = CORE_TAIL_START_SECTOR *
-                            VentoyDiskLayout.SECTOR_SIZE -
-                            coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
-                        bytes = bytes,
-                    )
-                },
+                replacements = listOfNotNull(
+                    preservedCoreTail?.let { bytes ->
+                        PayloadReplacement(
+                            byteOffset = CORE_TAIL_START_SECTOR *
+                                VentoyDiskLayout.SECTOR_SIZE -
+                                coreStartSector * VentoyDiskLayout.SECTOR_SIZE,
+                            bytes = bytes,
+                        )
+                    },
+                ),
             ) { verified ->
                 onProgress(
                     VentoyInstallProgress(
@@ -602,6 +644,7 @@ class VentoyInstaller(
                 offset = plan.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE,
                 expectedBytes = ventoyBytes,
                 requireEndOfStream = true,
+                replacements = prepared.secureBootPatches,
             ) { verified ->
                 onProgress(
                     VentoyInstallProgress(
@@ -610,6 +653,11 @@ class VentoyInstaller(
                         totalBytes,
                     ),
                 )
+            }
+        }
+        if (!prepared.secureBoot) {
+            check(VentoySecureBoot.isEnabled(device, plan.partition2StartSector) == false) {
+                "VTOYEFI still reports Secure Boot enabled after writing."
             }
         }
     }
@@ -621,7 +669,7 @@ class VentoyInstaller(
         expectedBytes: Long,
         requireEndOfStream: Boolean,
         patchedByteOffset: Long? = null,
-        replacement: PayloadReplacement? = null,
+        replacements: List<PayloadReplacement> = emptyList(),
         onProgress: (Long) -> Unit,
     ) {
         val expected = ByteArray(1024 * 1024)
@@ -637,7 +685,7 @@ class VentoyInstaller(
             if (patchedByteOffset != null && patchedByteOffset in verified until verified + read) {
                 expected[(patchedByteOffset - verified).toInt()] = 0x23
             }
-            if (replacement != null) {
+            for (replacement in replacements) {
                 val replacementEnd = replacement.byteOffset + replacement.bytes.size
                 val overlapStart = maxOf(verified, replacement.byteOffset)
                 val overlapEnd = minOf(verified + read, replacementEnd)
@@ -717,4 +765,76 @@ class VentoyInstaller(
         val byteOffset: Long,
         val bytes: ByteArray,
     )
+
+    /**
+     * Records the exact byte diffs applied while disabling Secure Boot directly on the drive so
+     * the subsequent verification pass still validates every byte of the 32 MiB VTOYEFI partition
+     * against the original payload stream plus only those intentional diffs.
+     */
+    private class PatchRecordingRawBlockDevice(
+        private val delegate: RawBlockDevice,
+        private val partitionBaseOffset: Long,
+    ) : RawBlockDevice {
+        override val sizeBytes: Long get() = delegate.sizeBytes
+        override val blockSize: Int get() = delegate.blockSize
+
+        private val recorded = mutableListOf<PayloadReplacement>()
+        val patches: List<PayloadReplacement> get() = recorded
+
+        override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+            delegate.read(offset, destination, destinationOffset, length)
+        }
+
+        override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+            require(offset >= partitionBaseOffset) {
+                "Secure Boot patch write offset $offset is before partition base $partitionBaseOffset."
+            }
+            if (length == 0) {
+                delegate.write(offset, source, sourceOffset, length)
+                return
+            }
+            val before = ByteArray(length)
+            delegate.read(offset, before, 0, length)
+            delegate.write(offset, source, sourceOffset, length)
+            var index = 0
+            while (index < length) {
+                if (before[index] == source[sourceOffset + index]) {
+                    index++
+                    continue
+                }
+                val start = index
+                while (index < length && before[index] != source[sourceOffset + index]) {
+                    index++
+                }
+                recorded += PayloadReplacement(
+                    byteOffset = (offset - partitionBaseOffset) + start,
+                    bytes = source.copyOfRange(sourceOffset + start, sourceOffset + index),
+                )
+            }
+        }
+
+        override fun flush() {
+            delegate.flush()
+        }
+    }
+
+    private class FileRawBlockDevice(file: File) : RawBlockDevice, Closeable {
+        private val raf = RandomAccessFile(file, "rw")
+        override val sizeBytes: Long = raf.length()
+        override val blockSize: Int = VentoyDiskLayout.SECTOR_SIZE
+
+        override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+            raf.seek(offset)
+            raf.readFully(destination, destinationOffset, length)
+        }
+
+        override fun write(offset: Long, source: ByteArray, sourceOffset: Int, length: Int) {
+            raf.seek(offset)
+            raf.write(source, sourceOffset, length)
+        }
+
+        override fun close() {
+            raf.close()
+        }
+    }
 }

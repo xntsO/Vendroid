@@ -190,4 +190,10 @@
     <string name="card_reader_slot_title">فتحة قارئ البطاقات</string>
     <string name="card_reader_slot_label">الفتحة %1$d · %2$s</string>
     <string name="card_reader_single_slot_label">الفتحة %1$d (LUN %2$d) · %3$s</string>
+    <string name="secure_boot">التمهيد الآمن (Secure Boot)</string>
+    <string name="secure_boot_description">يتضمن طبقة Secure Boot ومفتاح MOK الخاص بـ Ventoy. أوقفه إذا كان جهازك لا يستخدم Secure Boot أو لا يمكنه تسجيل المفاتيح.</string>
+    <string name="secure_boot_toggle_preview_only">مُفعّل دائمًا في هذا الإصدار. يتوفر إيقاف Secure Boot في إصدار Vendroid التجريبي حتى تكتمل اختبارات البرامج الثابتة على الأجهزة الحقيقية.</string>
+    <string name="secure_boot_status_enabled">التمهيد الآمن (Secure Boot): مُفعّل</string>
+    <string name="secure_boot_status_disabled">التمهيد الآمن (Secure Boot): مُعطّل</string>
+    <string name="secure_boot_disabled">Secure Boot مُعطّل</string>
 </resources>
