@@ -40,6 +40,8 @@ class VentoyCleaner(
     private val exFatFormatter: ExFatFormatter = ExFatFormatter(),
     private val scanner: VentoyDiskScanner = VentoyDiskScanner(),
     private val random: SecureRandom = SecureRandom(),
+    private val onMediaMutating: () -> Unit = {},
+    private val onMediaMutated: () -> Unit = {},
 ) {
     fun clear(
         device: RawBlockDevice,
@@ -53,6 +55,7 @@ class VentoyCleaner(
 
         val wipeBytes = wipeRanges.sumOf { it.length }
         onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning, 0, wipeBytes))
+        onMediaMutating()
         var wiped = 0L
         for (range in wipeRanges) {
             val before = wiped
@@ -68,6 +71,7 @@ class VentoyCleaner(
             VentoyClearMode.Unallocated -> VentoyClearResult(options.mode, partitionStyle = null)
             VentoyClearMode.FullDriveExFat -> writeFullDriveExFat(device, options, onProgress)
         }
+        onMediaMutated()
         device.flush()
 
         onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))

@@ -38,8 +38,27 @@ def main():
                         for _ in range(25):
                             controller.add_managed_usb_drive("reuse-usb", file=disk, bus=bus)
                             controller.detach_usb_drive("reuse-usb", managed_node=True)
+                    # Exercise multi-LUN usb-bot card reader attach/detach (empty CD slot on LUN 0,
+                    # writable card on LUN 1, write-protected card on LUN 2).
+                    readonly_disk = root / "readonly.img"
+                    with readonly_disk.open("wb") as output:
+                        output.write(b"Read-only SD fixture\n")
+                        output.truncate(4 * 1024 * 1024)
+                    ro_before = hashlib.sha256(readonly_disk.read_bytes()).hexdigest()
+                    for _ in range(5):
+                        controller.add_managed_usb_card_reader(
+                            "card-reader",
+                            bus="xhci.0",
+                            slots=[
+                                {"lun": 0, "driver": "scsi-cd", "file": None},
+                                {"lun": 1, "driver": "scsi-hd", "file": disk},
+                                {"lun": 2, "driver": "scsi-hd", "file": readonly_disk, "read_only": True},
+                            ],
+                        )
+                        controller.detach_usb_card_reader("card-reader", luns_with_media=[1, 2])
+                    assert hashlib.sha256(readonly_disk.read_bytes()).hexdigest() == ro_before
                 assert hashlib.sha256(disk.read_bytes()).hexdigest() == before
-                print("Passed 50 immediate USB detach/reattach cycles on UHCI and xHCI")
+                print("Passed 50 immediate USB detach/reattach cycles and 5 multi-LUN usb-bot cycles")
             except BaseException:
                 log.flush()
                 log.seek(0)

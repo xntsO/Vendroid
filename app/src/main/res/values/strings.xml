@@ -188,4 +188,10 @@
     <string name="help_and_contact">Help and contact</string>
     <string name="ventoy_mirror_name">Vendroid update mirror</string>
     <string name="ventoy_mirror_disclosure">Optional downloads use Vendroid\'s update mirror. The service receives your IP address and request information. See About → Privacy policy.</string>
+    <string name="storage_write_protected">This drive or SD card is write-protected. Check the lock switch and try again.</string>
+    <string name="storage_media_changed">The storage card or drive changed before writing completed. Re-scan the drive and confirm again.</string>
+    <string name="no_media_inserted">No storage card is inserted in this USB reader. Insert a card and try again.</string>
+    <string name="card_reader_slot_title">Card reader slot</string>
+    <string name="card_reader_slot_label">Slot %1$d · %2$s</string>
+    <string name="card_reader_single_slot_label">Slot %1$d (LUN %2$d) · %3$s</string>
 </resources>

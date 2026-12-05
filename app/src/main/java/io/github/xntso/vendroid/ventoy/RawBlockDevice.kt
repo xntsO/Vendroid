@@ -1,8 +1,14 @@
 package io.github.xntso.vendroid.ventoy
 
 import io.github.xntso.vendroid.massstorage.CacheSynchronizingBlockDevice
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
+import io.github.xntso.vendroid.utils.exception.WriteProtectedException
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
+import me.jahnen.libaums.core.driver.scsi.commands.sense.DataProtect
+import me.jahnen.libaums.core.driver.scsi.commands.sense.MediaNotInserted
+import me.jahnen.libaums.core.driver.scsi.commands.sense.UnitAttention
 import java.io.EOFException
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -112,7 +118,7 @@ class BlockDeviceRawBlockDevice(
         try {
             cachingDriver.synchronizeCache()
         } catch (exception: IOException) {
-            throw UsbCommunicationException(exception)
+            throw mapIoException(exception)
         }
     }
 
@@ -120,7 +126,7 @@ class BlockDeviceRawBlockDevice(
         try {
             driver.read(blockNumber, buffer)
         } catch (exception: IOException) {
-            throw UsbCommunicationException(exception)
+            throw mapIoException(exception)
         }
     }
 
@@ -128,8 +134,15 @@ class BlockDeviceRawBlockDevice(
         try {
             driver.write(blockNumber, buffer)
         } catch (exception: IOException) {
-            throw UsbCommunicationException(exception)
+            throw mapIoException(exception)
         }
+    }
+
+    private fun mapIoException(exception: IOException): Exception = when (exception) {
+        is DataProtect -> WriteProtectedException()
+        is MediaNotInserted -> NoMediaInsertedException()
+        is UnitAttention -> MediaChangedException()
+        else -> UsbCommunicationException(exception)
     }
 
     private fun checkRange(offset: Long, length: Int) {

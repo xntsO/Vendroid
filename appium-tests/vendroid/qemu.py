@@ -256,12 +256,19 @@ class QEMUController:
             raise RuntimeError(f"Detached image {device_id} is still open in QEMU")
 
     @async_to_sync_with_loop
-    async def add_managed_usb_drive(self, device_id: str, *, file: str | Path, bus: str):
+    async def add_managed_usb_drive(
+        self,
+        device_id: str,
+        *,
+        file: str | Path,
+        bus: str,
+        read_only: bool = False,
+    ):
         """Own the image node explicitly; avoid legacy drive auto-deletion races."""
         node_name = f"{device_id}-image"
         await self._qmp.execute("blockdev-add", {
-            "driver": "raw", "node-name": node_name,
-            "file": {"driver": "file", "filename": str(file)},
+            "driver": "raw", "node-name": node_name, "read-only": read_only,
+            "file": {"driver": "file", "filename": str(file), "read-only": read_only},
         })
         try:
             await self._qmp.execute("device_add", {
@@ -271,6 +278,81 @@ class QEMUController:
         except Exception:
             await self._qmp.execute("blockdev-del", {"node-name": node_name})
             raise
+
+    @async_to_sync_with_loop
+    async def add_managed_usb_card_reader(
+        self,
+        reader_id: str,
+        *,
+        bus: str,
+        slots: list[dict],
+    ):
+        """Attach a multi-LUN usb-bot card reader with explicit SCSI child slots."""
+        await self._qmp.execute("device_add", {
+            "driver": "usb-bot", "id": reader_id, "bus": bus,
+        })
+        added_nodes: list[str] = []
+        try:
+            for slot in slots:
+                lun = int(slot["lun"])
+                driver = slot.get("driver", "scsi-hd")
+                slot_id = f"{reader_id}-lun{lun}"
+                device_args: dict = {
+                    "driver": driver, "id": slot_id,
+                    "bus": f"{reader_id}.0", "lun": lun,
+                }
+                if slot.get("file") is not None:
+                    node_name = f"{slot_id}-image"
+                    read_only = bool(slot.get("read_only", False))
+                    await self._qmp.execute("blockdev-add", {
+                        "driver": "raw", "node-name": node_name, "read-only": read_only,
+                        "file": {
+                            "driver": "file", "filename": str(slot["file"]),
+                            "read-only": read_only,
+                        },
+                    })
+                    added_nodes.append(node_name)
+                    device_args["drive"] = node_name
+                if driver == "scsi-hd":
+                    device_args["removable"] = True
+                await self._qmp.execute("device_add", device_args)
+        except Exception:
+            try:
+                await self._qmp.execute("device_del", {"id": reader_id})
+            except Exception:
+                pass
+            for node_name in reversed(added_nodes):
+                try:
+                    await self._qmp.execute("blockdev-del", {"node-name": node_name})
+                except Exception:
+                    pass
+            raise
+
+    @async_to_sync_with_loop
+    async def detach_usb_card_reader(self, reader_id: str, *, luns_with_media: list[int]):
+        """Detach a multi-LUN usb-bot reader and release all managed slot image nodes."""
+        await self._qmp.execute("device_del", {"id": reader_id})
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            children = await self._qmp.execute("qom-list", {"path": "/machine/peripheral"})
+            if not any(child["name"] == reader_id for child in children):
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise TimeoutError(f"USB card reader {reader_id} did not detach")
+        for lun in luns_with_media:
+            node_name = f"{reader_id}-lun{lun}-image"
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    await self._qmp.execute("blockdev-del", {"node-name": node_name})
+                    break
+                except Exception as error:
+                    if not any(message in str(error) for message in (
+                        f"Node {node_name} is in use", f"Block device {node_name} is in use"
+                    )) or time.monotonic() >= deadline:
+                        raise
+                    await asyncio.sleep(0.1)
 
     # noinspection PyShadowingBuiltins
     def add_usb_drive(

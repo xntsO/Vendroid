@@ -16,6 +16,8 @@ class VentoyInstaller(
     private val scanner: VentoyDiskScanner = VentoyDiskScanner(),
     private val random: SecureRandom = SecureRandom(),
     private val scratchDir: File? = null,
+    private val onMediaMutating: () -> Unit = {},
+    private val onMediaMutated: () -> Unit = {},
 ) {
     fun plan(
         device: RawBlockDevice,
@@ -47,10 +49,12 @@ class VentoyInstaller(
         }
         prepareWritableImages(plan).use { prepared ->
             onProgress(VentoyInstallProgress(VentoyInstallStage.Partitioning))
+            onMediaMutating()
             zeroInstallAreas(device)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingBootloader))
             writePartitionLayout(device, plan)
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
@@ -137,6 +141,7 @@ class VentoyInstaller(
                 preservedVentoyUuid = preservedUuid,
                 preservedDiskSignature = preservedDiskSignature,
             )
+            onMediaMutated()
             device.flush()
             onProgress(VentoyInstallProgress(VentoyInstallStage.Verifying))
             verifyGpt(device, plan)
@@ -167,6 +172,7 @@ class VentoyInstaller(
                     preservedDiskSignature = preservedDiskSignature,
                 )
             }
+            onMediaMutated()
             writeCoreImage(device, plan, prepared, onProgress, preserveTail = true)
 
             onProgress(VentoyInstallProgress(VentoyInstallStage.WritingVentoyPayload))
@@ -392,18 +398,58 @@ class VentoyInstaller(
         // protect them from a disconnect or partial write during the update.
         val sectorsToWrite = if (preserveTail) CORE_TAIL_START_SECTOR - startSector else sectorCount
         val expectedBytes = sectorsToWrite * VentoyDiskLayout.SECTOR_SIZE
-        prepared.openCoreImage().use { input ->
-            copyExactToDevice(
-                input = input,
-                device = device,
-                offset = startSector * VentoyDiskLayout.SECTOR_SIZE,
-                expectedBytes = expectedBytes,
-                stage = VentoyInstallStage.WritingBootloader,
-                onProgress = onProgress,
-                requireEndOfStream = requireEndOfStream && !preserveTail,
+        if (plan.partitionStyle == VentoyPartitionStyle.Mbr) {
+            // MBR core.img starts at LBA 1, which is part of VentoyMediaIdentity. Write LBA 1
+            // first and refresh the retry identity immediately so a disconnect later in core.img
+            // or VTOYEFI still recognizes the same drive on reconnect.
+            val firstSectorBytes = VentoyDiskLayout.SECTOR_SIZE
+            device.write(startSector * firstSectorBytes, prepared.coreBytes, 0, firstSectorBytes)
+            onMediaMutated()
+            onProgress(
+                VentoyInstallProgress(
+                    VentoyInstallStage.WritingBootloader,
+                    firstSectorBytes.toLong(),
+                    expectedBytes,
+                ),
             )
-        }
-        if (plan.partitionStyle == VentoyPartitionStyle.Gpt) {
+            val remainingBytes = expectedBytes - firstSectorBytes
+            if (remainingBytes > 0) {
+                ByteArrayInputStream(
+                    prepared.coreBytes,
+                    firstSectorBytes,
+                    prepared.coreBytes.size - firstSectorBytes,
+                ).use { input ->
+                    copyExactToDevice(
+                        input = input,
+                        device = device,
+                        offset = (startSector + 1) * firstSectorBytes,
+                        expectedBytes = remainingBytes,
+                        stage = VentoyInstallStage.WritingBootloader,
+                        onProgress = { progress ->
+                            onProgress(
+                                VentoyInstallProgress(
+                                    progress.stage,
+                                    progress.processedBytes + firstSectorBytes,
+                                    expectedBytes,
+                                ),
+                            )
+                        },
+                        requireEndOfStream = requireEndOfStream && !preserveTail,
+                    )
+                }
+            }
+        } else {
+            prepared.openCoreImage().use { input ->
+                copyExactToDevice(
+                    input = input,
+                    device = device,
+                    offset = startSector * VentoyDiskLayout.SECTOR_SIZE,
+                    expectedBytes = expectedBytes,
+                    stage = VentoyInstallStage.WritingBootloader,
+                    onProgress = onProgress,
+                    requireEndOfStream = requireEndOfStream && !preserveTail,
+                )
+            }
             device.write(GPT_CORE_PATCH_OFFSET, byteArrayOf(0x23))
         }
     }

@@ -105,7 +105,10 @@ internal class VendroidScsiBlockDevice(
         Log.d(TAG, "inquiry response: $inquiryResponse")
 
         if (inquiryResponse.peripheralQualifier.toInt() != 0 || inquiryResponse.peripheralDeviceType.toInt() != 0) {
-            throw IOException("unsupported PeripheralQualifier or PeripheralDeviceType")
+            throw UnsupportedLunDeviceException(
+                peripheralQualifier = inquiryResponse.peripheralQualifier.toInt(),
+                peripheralDeviceType = inquiryResponse.peripheralDeviceType.toInt(),
+            )
         }
 
         val testUnit = ScsiTestUnitReady(lun = lun)
@@ -440,6 +443,13 @@ internal class VendroidScsiBlockDevice(
         private val TAG = VendroidScsiBlockDevice::class.java.simpleName
     }
 }
+
+internal class UnsupportedLunDeviceException(
+    val peripheralQualifier: Int,
+    val peripheralDeviceType: Int,
+) : IOException(
+    "Unsupported SCSI peripheral qualifier ($peripheralQualifier) or device type ($peripheralDeviceType)",
+)
 
 private class CommandStatusTimeout(cause: IOException) :
     IOException("USB drive did not finish its command in time", cause)

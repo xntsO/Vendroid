@@ -29,6 +29,8 @@ import io.github.xntso.vendroid.utils.exception.base.RecoverableException
 import io.github.xntso.vendroid.utils.ktexts.safeParcelableExtra
 import io.github.xntso.vendroid.ventoy.VentoyDiskInfo
 import io.github.xntso.vendroid.ventoy.VentoyDiskLayout
+import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import io.github.xntso.vendroid.ventoy.VentoyOnlineUpdater
 import io.github.xntso.vendroid.ventoy.VentoyPartitionStyle
 import io.github.xntso.vendroid.ventoy.VentoyPayloadCache
@@ -214,6 +216,8 @@ data class ConfirmOperationActivityState(
     val hasRecognizedVentoy: Boolean = false,
     val hasAnyPartition: Boolean = false,
     val canRepairVentoyMetadata: Boolean = false,
+    val selectedLun: Int? = null,
+    val availableLuns: List<VentoyLogicalUnit> = emptyList(),
 ) : IThemeState {
     val ventoyScanRequest: VentoyScanRequest?
         get() {
@@ -222,7 +226,7 @@ data class ConfirmOperationActivityState(
                     VentoyDriveState.AwaitingPermission, VentoyDriveState.Scanning,
                 )
             ) return null
-            return VentoyScanRequest(device, ventoyScanGeneration)
+            return VentoyScanRequest(device, ventoyScanGeneration, selectedLun)
         }
 
     val targetVentoyVersion: String?
@@ -285,6 +289,10 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         _state.update { it.copy(ventoyDriveState = VentoyDriveState.Scanning, scanError = null) }
     }
 
+    fun setVentoyAvailableLuns(availableLuns: List<VentoyLogicalUnit>) {
+        _state.update { it.copy(availableLuns = availableLuns) }
+    }
+
     fun setVentoyScanResult(
         diskInfo: VentoyDiskInfo?,
         hasAnyPartition: Boolean,
@@ -292,9 +300,16 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         bundledVersion: String,
         supportsGpt: Boolean = false,
         supportsLargeDrives: Boolean = false,
+        selectedLun: Int = 0,
+        availableLuns: List<VentoyLogicalUnit> = emptyList(),
+        mediaIdentity: VentoyMediaIdentity? = null,
     ) {
         _state.update { state ->
-            val targetVersion = state.ventoyOptions.onlinePayloadVersion ?: bundledVersion
+            val updatedOptions = state.ventoyOptions.copy(
+                targetLun = selectedLun,
+                expectedMediaIdentity = mediaIdentity,
+            )
+            val targetVersion = updatedOptions.onlinePayloadVersion ?: bundledVersion
             val canRepairMetadata = diskInfo?.partitionStyle == VentoyPartitionStyle.Gpt &&
                 diskInfo.needsRepair
             // GPT promotion must not also promote unvalidated large-drive support.
@@ -303,6 +318,7 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
                     (!supportsGpt && diskInfo?.partitionStyle == VentoyPartitionStyle.Gpt)
             if (requiresPreview) {
                 return@update state.copy(
+                    ventoyOptions = updatedOptions,
                     ventoyDriveState = VentoyDriveState.RequiresPreview,
                     installedVentoyVersion = diskInfo?.installedVersion,
                     bundledVentoyVersion = bundledVersion,
@@ -312,11 +328,14 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
                     hasRecognizedVentoy = diskInfo != null,
                     hasAnyPartition = hasAnyPartition,
                     canRepairVentoyMetadata = canRepairMetadata,
+                    selectedLun = selectedLun,
+                    availableLuns = availableLuns,
                 )
             }
             if (state.forceInstall) {
                 return@update state.copy(
                     operation = Intents.OPERATION_VENTOY_INSTALL,
+                    ventoyOptions = updatedOptions,
                     ventoyDriveState = VentoyDriveState.ReadyToInstall,
                     installedVentoyVersion = diskInfo?.installedVersion,
                     bundledVentoyVersion = bundledVersion,
@@ -326,12 +345,15 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
                     hasRecognizedVentoy = diskInfo != null,
                     hasAnyPartition = hasAnyPartition,
                     canRepairVentoyMetadata = canRepairMetadata,
+                    selectedLun = selectedLun,
+                    availableLuns = availableLuns,
                 )
             }
 
             if (diskInfo == null) {
                 return@update state.copy(
                     operation = Intents.OPERATION_VENTOY_INSTALL,
+                    ventoyOptions = updatedOptions,
                     ventoyDriveState = if (hasAnyPartition) {
                         VentoyDriveState.ExistingPartitions
                     } else {
@@ -345,12 +367,15 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
                     hasRecognizedVentoy = false,
                     hasAnyPartition = hasAnyPartition,
                     canRepairVentoyMetadata = false,
+                    selectedLun = selectedLun,
+                    availableLuns = availableLuns,
                 )
             }
 
             val relation = VentoyVersion.compare(diskInfo.installedVersion, targetVersion)
             state.copy(
                 operation = Intents.OPERATION_VENTOY_UPDATE,
+                ventoyOptions = updatedOptions,
                 ventoyDriveState = ventoyMaintenanceState(relation, canRepairMetadata),
                 installedVentoyVersion = diskInfo.installedVersion,
                 bundledVentoyVersion = bundledVersion,
@@ -360,6 +385,8 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
                 hasRecognizedVentoy = true,
                 hasAnyPartition = hasAnyPartition,
                 canRepairVentoyMetadata = canRepairMetadata,
+                selectedLun = selectedLun,
+                availableLuns = availableLuns,
             )
         }
     }
@@ -383,12 +410,30 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         }
     }
 
+    fun selectVentoyLun(lun: Int) {
+        _state.update {
+            if (it.selectedLun == lun) return@update it
+            it.copy(
+                selectedLun = lun,
+                ventoyDriveState = VentoyDriveState.AwaitingPermission,
+                ventoyScanGeneration = it.ventoyScanGeneration + 1,
+                scanError = null,
+                ventoyOptions = it.ventoyOptions.copy(
+                    targetLun = lun,
+                    expectedMediaIdentity = null,
+                ),
+            )
+        }
+    }
+
     fun setVentoyOptions(options: VentoyJobOptions) {
         _state.update {
             it.copy(
                 ventoyOptions = options.copy(
                     forceInstall = it.forceInstall,
                     onlinePayloadVersion = it.ventoyOptions.onlinePayloadVersion,
+                    targetLun = it.ventoyOptions.targetLun,
+                    expectedMediaIdentity = it.ventoyOptions.expectedMediaIdentity,
                 ),
             )
         }
