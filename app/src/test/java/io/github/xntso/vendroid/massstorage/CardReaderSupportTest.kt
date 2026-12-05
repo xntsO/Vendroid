@@ -435,6 +435,25 @@ class CardReaderSupportTest {
         assertSame(initial, VentoyMediaIdentity.refresh(initial, transientIoDevice, lun = 0))
     }
 
+    @Test
+    fun `verifyMatches rejects a card when a previously captured identifying sector becomes unreadable`() {
+        val backing = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(4 * 1024 * 1024, 512))
+        backing.write(0, ByteArray(512) { 0x5A })
+        val expected = VentoyMediaIdentity.capture(backing, lun = 0)
+
+        // Replacement card with zeroed LBA 1 and tail, and an unreadable MBR (LBA 0).
+        val replacement = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(4 * 1024 * 1024, 512))
+        val unreadableMbr = object : RawBlockDevice by replacement {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                if (offset == 0L) throw IOException("Unreadable MBR on replacement card")
+                replacement.read(offset, destination, destinationOffset, length)
+            }
+        }
+        assertThrows<MediaChangedException> {
+            expected.verifyMatches(unreadableMbr, actualLun = 0)
+        }
+    }
+
     private fun minimalInstallerPayload(): VentoyPayload {
         val boot = ByteArray(512).apply {
             this[510] = 0x55

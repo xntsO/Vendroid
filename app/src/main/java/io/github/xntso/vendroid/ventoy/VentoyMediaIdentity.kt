@@ -3,6 +3,7 @@ package io.github.xntso.vendroid.ventoy
 import android.os.Parcelable
 import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
+import io.github.xntso.vendroid.utils.exception.base.FatalException
 import kotlinx.parcelize.Parcelize
 import java.io.IOException
 import java.security.MessageDigest
@@ -33,6 +34,8 @@ data class VentoyMediaIdentity(
         }
         val actual = try {
             capture(device, actualLun)
+        } catch (fatal: FatalException) {
+            throw fatal
         } catch (_: Exception) {
             throw MediaChangedException()
         }
@@ -44,7 +47,9 @@ data class VentoyMediaIdentity(
             tailSha256 to actual.tailSha256,
         )) {
             if (expected == null) continue
-            if (current == null) continue
+            if (current == null) {
+                throw MediaChangedException()
+            }
             comparedAny = true
             val matchesExpected = current == expected || (zeroHash != null && current == zeroHash)
             if (!matchesExpected) {
@@ -93,10 +98,12 @@ data class VentoyMediaIdentity(
             onFailure: (Exception) -> Unit,
         ): String? = try {
             sha256Hex(device.readBytes(offset, length))
-        } catch (error: IOException) {
+        } catch (fatal: FatalException) {
+            throw fatal
+        } catch (error: UsbCommunicationException) {
             onFailure(error)
             null
-        } catch (error: UsbCommunicationException) {
+        } catch (error: IOException) {
             onFailure(error)
             null
         }
@@ -107,8 +114,9 @@ data class VentoyMediaIdentity(
 
         /**
          * Refreshes an existing [VentoyMediaIdentity] after a sampled-sector write. Transient I/O
-         * errors retain [current], whereas media-change, missing-media, and write-protect errors
-         * propagate immediately so the job aborts instead of consuming a card-swap signal.
+         * errors retain [current], whereas fatal media errors ([MediaChangedException],
+         * [NoMediaInsertedException], [WriteProtectedException]) propagate immediately so the job
+         * aborts instead of consuming a card-swap signal.
          */
         fun refresh(
             current: VentoyMediaIdentity?,
@@ -118,9 +126,11 @@ data class VentoyMediaIdentity(
             if (current == null) return null
             return try {
                 capture(device, lun)
-            } catch (_: IOException) {
-                current
+            } catch (fatal: FatalException) {
+                throw fatal
             } catch (_: UsbCommunicationException) {
+                current
+            } catch (_: IOException) {
                 current
             }
         }
