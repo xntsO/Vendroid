@@ -135,6 +135,14 @@ def grant_usb_permission(driver: Remote):
     get_wait(driver, 15).until(_complete_usb_permission)
 
 
+_POST_SCAN_CONTROL_XPATH = (
+    '//*[@resource-id="ventoyInstallPartitionStyleButton" '
+    'or @resource-id="ventoySecureBootStatus" '
+    'or @resource-id="ventoyClearButton" '
+    'or @resource-id="ventoyRequiresPreview"]'
+)
+
+
 def _complete_usb_permission(driver: Remote) -> bool:
     if any(element.is_displayed() for element in driver.find_elements(
         "xpath", '//*[@content-desc="Permission granted"]',
@@ -150,11 +158,7 @@ def _complete_usb_permission(driver: Remote) -> bool:
     # the primary footer action, while the extra Secure Boot status line can
     # push the permission checkmark below the scroll viewport.
     if any(element.is_displayed() for element in driver.find_elements(
-        "xpath",
-        '//*[@resource-id="ventoyInstallPartitionStyleButton" '
-        'or @resource-id="ventoySecureBootStatus" '
-        'or @resource-id="ventoyClearButton" '
-        'or @resource-id="ventoyRequiresPreview"]',
+        "xpath", _POST_SCAN_CONTROL_XPATH,
     )):
         return True
     for button in driver.find_elements(
