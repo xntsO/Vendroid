@@ -88,17 +88,20 @@ class VentoyDiskScanner {
     private fun readVtoyEfiMetadata(
         device: RawBlockDevice,
         partitionStartSector: Long,
-    ): VtoyEfiMetadata =
-        runCatching {
-            val fat = Fat16Reader(device, partitionStartSector)
-            val version = fat.readText("/grub/grub.cfg")
-                ?.let(VentoyVersion::fromGrubConfig)
-                ?: fat.readText("/ventoy/version")?.trim()
-            VtoyEfiMetadata(
-                installedVersion = version,
-                secureBootEnabled = VentoySecureBoot.detect(fat),
-            )
-        }.getOrDefault(VtoyEfiMetadata(installedVersion = null, secureBootEnabled = null))
+    ): VtoyEfiMetadata {
+        val fat = runCatching { Fat16Reader(device, partitionStartSector) }.getOrNull()
+            ?: return VtoyEfiMetadata(installedVersion = null, secureBootEnabled = null)
+        val version = runCatching {
+            fat.readText("/grub/grub.cfg")?.let(VentoyVersion::fromGrubConfig)
+        }.getOrNull() ?: runCatching {
+            fat.readText("/ventoy/version")?.trim()
+        }.getOrNull()
+        val secureBootEnabled = runCatching { VentoySecureBoot.detect(fat) }.getOrNull()
+        return VtoyEfiMetadata(
+            installedVersion = version,
+            secureBootEnabled = secureBootEnabled,
+        )
+    }
 
     private data class VtoyEfiMetadata(
         val installedVersion: String?,

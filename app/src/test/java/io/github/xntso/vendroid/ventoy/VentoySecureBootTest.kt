@@ -276,6 +276,33 @@ class VentoySecureBootTest {
         assertEquals(true, reenabled.secureBootEnabled)
     }
 
+    @Test
+    fun `scanner preserves installed version when EFI directory chain is damaged`(@TempDir tempDir: File) {
+        val payload = syntheticSecureBootPayload("1.1.18")
+        val device = BlockDeviceRawBlockDevice(MemoryBufferBlockDeviceDriver(DISK_BYTES, 512))
+        val plan = VentoyInstaller(payload, scratchDir = tempDir).install(
+            device = device,
+            options = VentoyInstallOptions(forceInstall = true, secureBoot = true),
+        )
+
+        // Corrupt the /EFI directory's firstCluster pointer in the root directory so reading /EFI throws.
+        val fat = Fat16Reader(device, plan.partition2StartSector)
+        val rootDir = fat.loadDirectory("/")!!
+        val efiEntry = rootDir.entries.first { it.isDirectory && it.matches("EFI") }
+        rootDir.rawBytes.writeUInt16Le(efiEntry.entryOffset + 26, 0xFF00)
+        fat.writeDirectory(rootDir)
+
+        val scanned = VentoyDiskScanner().scan(device)
+        assertNotNull(scanned)
+        assertEquals("1.1.18", scanned!!.installedVersion)
+        assertNull(scanned.secureBootEnabled)
+
+        // Because the version is preserved, Repair/upgrade can still restore VTOYEFI.
+        val repaired = VentoyInstaller(payload, scratchDir = tempDir).upgrade(device)
+        assertEquals("1.1.18", repaired.installedVersion)
+        assertEquals(true, repaired.secureBootEnabled)
+    }
+
     private fun buildSecureBootVtoyEfi(version: String): ByteArray {
         val builder = Fat16TestBuilder()
         builder.addRootFile(
