@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from selenium.common import TimeoutException
+from selenium.common import StaleElementReferenceException, TimeoutException
 
-from vendroid import actions
+from vendroid import actions, utils
 
 
 class PermissionTrace:
@@ -211,6 +211,26 @@ class UsbPermissionTest(unittest.TestCase):
             "ventoyRequiresPreview",
         ):
             self.assertIn(f'@resource-id="{tag}"', actions._POST_SCAN_CONTROL_XPATH)
+
+    def test_get_wait_retries_when_recomposition_invalidates_a_permission_element(self):
+        stale = Mock()
+        stale.is_displayed.side_effect = StaleElementReferenceException("stale during recomposition")
+        ready = Mock()
+        ready.is_displayed.return_value = True
+        polls = [0]
+
+        class FlakyDriver:
+            def find_elements(self, by, value):
+                if value == '//*[@content-desc="Permission granted"]':
+                    polls[0] += 1
+                    return [stale] if polls[0] == 1 else []
+                if value == actions._POST_SCAN_CONTROL_XPATH:
+                    return [ready]
+                return []
+
+        result = utils.get_wait(FlakyDriver(), timeout=2).until(actions._complete_usb_permission)
+        self.assertTrue(result)
+        self.assertEqual(polls[0], 2)
 
 
 if __name__ == "__main__":
