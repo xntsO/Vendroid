@@ -2,7 +2,11 @@ import appium.webdriver
 import re
 from appium.webdriver.common.appiumby import AppiumBy
 from pathlib import Path
-from selenium.common import ElementNotVisibleException, NoSuchElementException
+from selenium.common import (
+    ElementNotVisibleException,
+    NoSuchElementException,
+    StaleElementReferenceException,
+)
 from selenium.webdriver.support.wait import WebDriverWait
 from typing import Any
 
@@ -26,7 +30,11 @@ def get_wait(driver: appium.webdriver.Remote, timeout: float = 3) -> WebDriverWa
     return WebDriverWait(
         driver,
         timeout,
-        ignored_exceptions=(ElementNotVisibleException, NoSuchElementException),
+        ignored_exceptions=(
+            ElementNotVisibleException,
+            NoSuchElementException,
+            StaleElementReferenceException,
+        ),
     )
 
 
