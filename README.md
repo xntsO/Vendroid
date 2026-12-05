@@ -36,8 +36,8 @@ the computer starts.
 > Installing Ventoy erases the whole USB drive. Back it up first, and keep the drive
 > connected until Vendroid says it is done.
 
-**Status:** 0.2.0 is in beta. The stable 0.2.0 release follows once testing on a physical
-drive is finished.
+**Status:** 0.2.0 is the current stable release. `main` is preparing the upcoming 0.3.0
+release (Clear Ventoy, Secure Boot controls, and USB SD card-reader improvements).
 
 ## Screenshots
 
@@ -53,18 +53,27 @@ in a portrait layout. See [docs/images](docs/images/README.md) for where they co
 
 ## Features
 
-- **Install Ventoy** on a USB drive with an exFAT data partition.
-- **Detect** an existing Ventoy drive and show its installed version.
-- **Update** an older Ventoy drive. Only the boot parts are replaced, and your files stay.
+- **Install Ventoy** on a USB drive with an exFAT data partition (MBR or GPT).
+- **Detect** an existing Ventoy drive and show its installed version and Secure Boot status.
+- **Update** an older Ventoy drive. Only the boot parts are replaced, and your files and
+  Secure Boot state are kept.
 - **Repair** a Ventoy drive that has the same version, again without touching your files.
+- **Clear Ventoy** from a recognized drive — either reformat the full drive as a single
+  exFAT partition or wipe it back to unallocated space — refusing unsupported or extra
+  partitions before writing anything.
 - **Refuse downgrades.** Vendroid will not replace a newer or unknown Ventoy version with
   its own.
 - **Works offline.** The official Ventoy 1.1.18 files are bundled and checked by SHA-256
   before use.
 - **Optional online update.** Vendroid can download a newer official Ventoy package from its
   update mirror, verify its SHA-256, and keep it for later offline use.
-- **Install options:** volume label, cluster size (automatic or 32 to 256 KiB), and
-  unallocated space reserved at the end of the drive. Partitions are aligned to 4 KiB.
+- **Install options:** partition style (MBR or GPT), volume label, cluster size (automatic
+  or 32 to 256 KiB), unallocated space reserved at the end of the drive, smaller USB
+  transfers for slower drives, and a Secure Boot toggle (Preview builds). Partitions are
+  aligned to 4 KiB.
+- **USB card-reader safety.** Multi-slot USB card readers let you pick a specific slot
+  (LUN), skip empty slots, stop immediately on write-protected cards, and abort if a card
+  is swapped mid-operation.
 - **Checks its own work.** Vendroid flushes the drive and reads back what it wrote before it
   reports success.
 - **No root.** Vendroid talks to the drive through Android's USB host API after you grant
@@ -92,8 +101,10 @@ that can open the drive.
    partition table and boot files back and compares them.
 
 Every change is tested in GitHub Actions on an Android virtual machine with virtual USB
-drives: install, reconnect, update, repair, and booting a test ISO under both BIOS and UEFI
-firmware. See the [validation guide](docs/validation.md).
+drives: install, reconnect, update, repair, Clear Ventoy (full-drive exFAT and unallocated),
+multi-slot USB card-reader checks, and booting test ISOs (including Alpine Linux) under
+BIOS, UEFI, and enforced OVMF Secure Boot (with MOK enrollment and negative controls). See
+the [validation guide](docs/validation.md).
 
 ## Download and install
 
@@ -135,16 +146,19 @@ Beta and stable are the same app, so the beta replaces a stable installation.
 ### Use it
 
 1. Connect the USB drive and open Vendroid.
-2. Tap **Install Ventoy**, pick the drive, and tap **Grant access**.
-3. Check the drive name. Open **Advanced options** if you want to change the label, cluster
-   size, or reserved space.
+2. Tap **Install Ventoy**, pick the drive (and slot if using a multi-slot card reader), and
+   tap **Grant access**.
+3. Check the drive name. Open **Advanced options** if you want to change the partition
+   style, label, cluster size, reserved space, transfer size, or Secure Boot (Preview).
 4. Tap **Install**. Vendroid asks you to lay the phone flat so the plug does not move.
    Wait for the success screen.
 5. Copy your ISO files to the drive, plug it into the computer, and boot from USB.
 
 If the drive already has partitions, Vendroid stops. Go back and choose **Force install**
-to erase it. If the drive already has Ventoy, the confirmation screen offers **Update** or
-**Repair** instead of **Install**, and your files are kept.
+to erase it. If the drive already has Ventoy, the confirmation screen shows its version and
+Secure Boot status, offers **Update** or **Repair** while keeping your files and Secure Boot
+setting, and also lets you **Clear Ventoy** (to full-drive exFAT or unallocated space) after
+confirmation.
 
 ## Limitations
 
@@ -153,8 +167,11 @@ to erase it. If the drive already has Ventoy, the confirmation screen offers **U
 - **Drives larger than 2 TiB** need GPT, so they work only in the beta.
 - **512-byte sectors only.** Drives that report another logical sector size are refused.
 - **The data partition is exFAT.** FAT32, NTFS, and UDF are not available.
-- **Secure Boot support cannot be turned off.** Ventoy's Secure Boot files are always
-  installed. Booting with Secure Boot enforced is not covered by the automated tests yet.
+- **Secure Boot toggle is Preview-only for now.** Stable installs always enable Secure Boot
+  (while preserving a disabled state on update or repair). Preview builds allow turning
+  Secure Boot off at install time. CI verifies Secure Boot in QEMU's OVMF with pre-enrolled
+  MOK keys, while real UEFI firmware checks on two physical machines are still required
+  before enabling the toggle in stable.
 - **Installing erases the drive.** Keeping existing files during a fresh install is not
   available.
 - **No persistence, theme, or plugin setup,** and no way to use the phone itself as the
@@ -168,12 +185,15 @@ to erase it. If the drive already has Ventoy, the confirmation screen offers **U
 No. Vendroid only needs the USB permission that Android asks you to grant.
 
 **Can I use an SD card?**
-Yes, in a USB card reader. The reader shows up as a normal USB drive. The phone's built-in
-SD slot does not work, because Android does not let apps write to it as a raw device.
+Yes, in a USB card reader. Multi-slot readers let you pick a specific slot, skip empty
+slots, stop safely on write-protected cards, and abort if the card is swapped. The phone's
+built-in SD slot does not work, because Android does not let apps write to it as a raw
+device.
 
 **Will I lose my files?**
-A fresh install erases the whole drive. Update and repair keep your files, but back up
-anything you cannot replace first.
+A fresh install or **Clear Ventoy** erases the whole drive (Clear Ventoy asks for
+confirmation first). **Update** and **Repair** keep your files, but back up anything you
+cannot replace first.
 
 **How do I get ISO files onto the drive?**
 Copy them with a computer, or with a file manager on your phone that can open exFAT USB
@@ -194,6 +214,12 @@ No. The bundled Ventoy package works offline. Vendroid connects only when you ta
 **Is this an official Ventoy app?**
 No. Vendroid is an independent project that installs official Ventoy files.
 
+**Why does Ventoy or an OS boot slowly from the USB drive?**
+Vendroid writes the same partition layout and official Ventoy files as desktop Ventoy. Slow
+boot is usually caused by Legacy BIOS mode (which often reads USB at USB 1.x speeds — UEFI
+mode is much faster), a slow flash drive, or Ventoy scanning many files on the drive (you
+can limit scanning by setting `VTOY_DEFAULT_SEARCH_ROOT` in `/ventoy/ventoy.json`).
+
 **I found a bug.**
 Please [open an issue](https://github.com/xntsO/Vendroid/issues/new/choose) with your
 phone model, Android version, and USB drive.
@@ -206,7 +232,7 @@ Vendroid has one `foss` product flavor. It requires Java 17 and the Android SDK.
 | --- | --- |
 | `fossDebug` | Development build. |
 | `fossOptimized` | Minified build with debug signing, used by the automated tests. |
-| `fossPreview` | The beta. Same package and name as stable, with `-beta` added to the version and GPT enabled. |
+| `fossPreview` | The beta. Same package and name as stable, with `-beta` added to the version, >2 TiB GPT, and the Secure Boot toggle enabled. |
 | `fossGptCandidate` | Stable package with GPT enabled under a `-gpt-candidate` version, for signed physical-check builds. |
 | `fossRelease` | The stable release. |
 
