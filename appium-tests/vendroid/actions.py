@@ -145,10 +145,16 @@ def _complete_usb_permission(driver: Remote) -> bool:
     if any(element.is_displayed() and element.get_attribute("enabled") == "true"
            for element in driver.find_elements("xpath", '//*[@resource-id="writeImageButton"]')):
         return True
-    # This selector appears only after a permission-backed USB scan succeeds.
-    # Large drives still require GPT selection before the Install footer enables.
+    # These controls appear only after a permission-backed USB scan succeeds.
+    # Large drives still require GPT selection and newer Ventoy installs block
+    # the primary footer action, while the extra Secure Boot status line can
+    # push the permission checkmark below the scroll viewport.
     if any(element.is_displayed() for element in driver.find_elements(
-        "xpath", '//*[@resource-id="ventoyInstallPartitionStyleButton"]',
+        "xpath",
+        '//*[@resource-id="ventoyInstallPartitionStyleButton" '
+        'or @resource-id="ventoySecureBootStatus" '
+        'or @resource-id="ventoyClearButton" '
+        'or @resource-id="ventoyRequiresPreview"]',
     )):
         return True
     for button in driver.find_elements(
