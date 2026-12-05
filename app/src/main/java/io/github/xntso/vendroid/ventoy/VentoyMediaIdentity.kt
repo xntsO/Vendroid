@@ -124,15 +124,21 @@ data class VentoyMediaIdentity(
             lun: Int,
         ): VentoyMediaIdentity? {
             if (current == null) return null
-            return try {
+            val captured = try {
                 capture(device, lun)
             } catch (fatal: FatalException) {
                 throw fatal
             } catch (_: UsbCommunicationException) {
-                current
+                return current
             } catch (_: IOException) {
-                current
+                return current
             }
+            // Never weaken a previously required sample to null on a transient per-sector error.
+            return captured.copy(
+                headSha256 = captured.headSha256 ?: current.headSha256,
+                gptHeaderSha256 = captured.gptHeaderSha256 ?: current.gptHeaderSha256,
+                tailSha256 = captured.tailSha256 ?: current.tailSha256,
+            )
         }
     }
 }

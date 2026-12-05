@@ -433,6 +433,18 @@ class CardReaderSupportTest {
             }
         }
         assertSame(initial, VentoyMediaIdentity.refresh(initial, transientIoDevice, lun = 0))
+
+        // A single-sector transient read error during refresh must never drop a previously captured hash to null.
+        val partialIoDevice = object : RawBlockDevice by backing {
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                if (offset == 0L) throw IOException("Transient MBR read error")
+                backing.read(offset, destination, destinationOffset, length)
+            }
+        }
+        val refreshed = VentoyMediaIdentity.refresh(initial, partialIoDevice, lun = 0)!!
+        assertEquals(initial.headSha256, refreshed.headSha256)
+        assertEquals(initial.gptHeaderSha256, refreshed.gptHeaderSha256)
+        assertEquals(initial.tailSha256, refreshed.tailSha256)
     }
 
     @Test
