@@ -106,6 +106,34 @@ class ValidationSummaryTest(unittest.TestCase):
                         **identity, "layout": profile.layout, "expected_secure_boot": True,
                         "vtoyefi": {"state": "enabled", "enabled": True}, "boot": boot,
                     })
+                    if profile.channel == "preview":
+                        disabled_run = evidence / summary.SECURE_BOOT_DISABLED_DIRECTORY / "secureboot-fixture"
+                        for role, text in (("positive", f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
+                                           ("negative", "BdsDxe: failed to load Boot0001: Access Denied\r\n")):
+                            (disabled_run / role).mkdir(parents=True)
+                            (disabled_run / role / "serial.log").write_text(text, encoding="utf-8")
+                        disabled_boot = {
+                            "passed": True, "expected_secure_boot": False, "vtoyefi": {"state": "disabled"},
+                            "checks": {
+                                "positive": {"passed": True, "marker_seen": True, "firmware_seen": True,
+                                             "secure_boot_enforced": False, "mok_enrolled": False},
+                                "negative": {"passed": True, "marker_seen": False, "booted": False, "timed_out": False,
+                                             "secure_boot_enforced": True, "mok_enrolled": False,
+                                             "rejections": ["Access Denied"]},
+                            },
+                        }
+                        self.write(disabled_run / "report.json", disabled_boot)
+                        self.write(evidence / summary.SECURE_BOOT_POLICY_REPORT, {
+                            **identity, "layout": profile.layout, "toggle_enabled": True,
+                            "expected_secure_boot": False, "vtoyefi": {"state": "disabled", "enabled": False},
+                            "boot": disabled_boot, "detected_before_repair": "Secure Boot: Disabled",
+                            "repaired_vtoyefi": {"state": "disabled", "enabled": False},
+                            "detected_after_repair": "Secure Boot: Disabled",
+                        })
+                    else:
+                        self.write(evidence / summary.SECURE_BOOT_POLICY_REPORT, {
+                            **identity, "layout": profile.layout, "toggle_enabled": False, "default_checked": True,
+                        })
 
     @staticmethod
     def write(path, value):
@@ -134,7 +162,9 @@ class ValidationSummaryTest(unittest.TestCase):
         text, passed = self.result()
         self.assertTrue(passed)
         self.assertIn("| gpt-candidate | GPT | xhci | Pass | Pass: blocked without writes | "
-                      "Pass: exFAT and unallocated | Pass: MOK boots, no MOK refused |\n", text)
+                      "Pass: exFAT and unallocated | Pass: MOK + beta gate |\n", text)
+        self.assertIn("| preview | GPT | xhci | Pass | Pass: Preview GPT | "
+                      "Pass: exFAT and unallocated | Pass: MOK + SB off/repair |\n", text)
         self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | Not scheduled |\n", text)
 
     def test_missing_candidate_lifecycle_blocks_validation(self):
@@ -264,7 +294,10 @@ class ValidationSummaryTest(unittest.TestCase):
                 path.unlink()
                 text, passed = self.result()
                 self.assertFalse(passed)
-                self.assertIn("| Missing or incomplete | Pass: MOK boots, no MOK refused |\n", text)
+                self.assertIn(
+                    f"| Missing or incomplete | Pass: {'MOK + SB off/repair' if channel == 'preview' else 'MOK + beta gate'} |\n",
+                    text,
+                )
                 path.write_bytes(original)
         self.assertTrue(self.result()[1])
 
@@ -348,6 +381,24 @@ class ValidationSummaryTest(unittest.TestCase):
                 negative.write_bytes(kept_negative)
         positive.unlink()
         self.assertFalse(self.result()[1])
+
+    def test_missing_or_tampered_secure_boot_policy_blocks_validation(self):
+        for channel in summary.PROFILES:
+            with self.subTest(channel=channel):
+                path = self.path(summary.SECURE_BOOT_POLICY_REPORT, channel=channel)
+                original = path.read_bytes()
+                path.unlink()
+                self.assertFalse(self.result()[1])
+                path.write_bytes(original)
+        # Repair must preserve Secure Boot disabled on preview.
+        preview_path = self.path(summary.SECURE_BOOT_POLICY_REPORT, channel="preview")
+        kept = preview_path.read_bytes()
+        report = json.loads(kept)
+        report["repaired_vtoyefi"]["state"] = "enabled"
+        self.write(preview_path, report)
+        self.assertFalse(self.result()[1])
+        preview_path.write_bytes(kept)
+        self.assertTrue(self.result()[1])
         positive.write_bytes(kept_positive)
         # Without a visible refusal, the negative control must have run to its deadline.
         negative.write_text("BdsDxe: loading Boot0001\n", encoding="utf-8")

@@ -49,6 +49,7 @@ def configure_ventoy_options(
     cluster_size: str,
     partition_style: str | None = None,
     small_usb_transfers: bool = False,
+    secure_boot: bool | None = None,
 ):
     if partition_style is not None:
         partition_button = wait_for_element(driver, '//*[@resource-id="ventoyPartitionStyleButton"]')
@@ -72,6 +73,14 @@ def configure_ventoy_options(
     )
     WebDriverWait(driver, 5).until(lambda _: reserve_field.get_attribute("text") == str(reserved_mib))
 
+    if secure_boot is not None:
+        _scroll_advanced_options_to(driver, "ventoySecureBootSwitch")
+        sb_switch = wait_for_element(driver, '//*[@resource-id="ventoySecureBootSwitch"]')
+        if (sb_switch.get_attribute("checked") == "true") != secure_boot:
+            sb_switch.click()
+        WebDriverWait(driver, 5).until(
+            lambda _: (sb_switch.get_attribute("checked") == "true") == secure_boot
+        )
     _scroll_advanced_options_to(driver, "ventoySmallUsbTransfersSwitch")
     transfers_switch = wait_for_element(driver, '//*[@resource-id="ventoySmallUsbTransfersSwitch"]')
     if (transfers_switch.get_attribute("checked") == "true") != small_usb_transfers:
@@ -85,6 +94,17 @@ def configure_ventoy_options(
     WebDriverWait(driver, 5).until(
         lambda _: ("Smaller USB transfers" in summary.get_attribute("text")) == small_usb_transfers
     )
+    if secure_boot is not None:
+        WebDriverWait(driver, 5).until(
+            lambda _: ("Secure Boot off" in summary.get_attribute("text")) == (not secure_boot)
+        )
+
+
+def assert_secure_boot_toggle_locked(driver: Remote):
+    _scroll_advanced_options_to(driver, "ventoySecureBootSwitch")
+    sb_switch = wait_for_element(driver, '//*[@resource-id="ventoySecureBootSwitch"]')
+    assert sb_switch.get_attribute("checked") == "true", "Secure Boot must default to enabled"
+    assert sb_switch.get_attribute("enabled") == "false", "Secure Boot toggle must stay locked outside Preview"
 
 
 def select_first_usb_device_if_multiple(driver: Remote, timeout: int = 15):

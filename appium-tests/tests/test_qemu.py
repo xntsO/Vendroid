@@ -288,6 +288,8 @@ def test_ventoy_lifecycle_and_firmware(
     drive.attach()
     restart_and_scan(driver)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
+    sb_status = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
+    assert sb_status.get_attribute("text") == "Secure Boot: Enabled"
     record("idle-usb-reconnect-and-version-detection")
     complete_operation(driver, "Repair")
     drive.detach()
@@ -501,6 +503,79 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
     assert_clear_not_offered(driver, write_enabled=True)
     driver.terminate_app(package_name)
     report["unallocated_rescan"] = "ready-to-install"
+    report["passed"] = True
+    save()
+
+
+@pytest.mark.qemu
+@pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
+                    reason="Secure Boot toggle and disabled-state validation runs once per channel on xHCI")
+def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive):
+    drive = validation_drive
+    profile = configured_profile()
+    style = profile.layout
+    evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
+    evidence.mkdir(parents=True, exist_ok=True)
+    report_path = evidence / "secure-boot-policy.json"
+    report = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus, "passed": False}
+
+    def save():
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    app.tap_install_ventoy(driver)
+    app.select_first_usb_device_if_multiple(driver)
+    app.grant_usb_permission(driver)
+    if profile.channel != "preview":
+        app.open_ventoy_advanced_options(driver)
+        app.assert_secure_boot_toggle_locked(driver)
+        driver.terminate_app(package_name)
+        report.update({"toggle_enabled": False, "default_checked": True, "passed": True})
+        save()
+        return
+
+    app.open_ventoy_advanced_options(driver)
+    app.configure_ventoy_options(
+        driver, "SB_OFF", 1, "64 KiB",
+        partition_style=profile.partition_style,
+        secure_boot=False,
+    )
+    app.confirm_write_image(driver)
+    app.skip_lay_flat_sheet(driver)
+    app.wait_for_success(driver, timeout=240)
+    drive.detach()
+    report["toggle_enabled"] = True
+    report["expected_secure_boot"] = False
+    report["vtoyefi"] = inspect_image(drive.path, style, expected_secure_boot=False)["secure_boot"]
+    save()
+
+    with mounted_data_partition(drive.path, writable=True) as root:
+        prepare_boot_files(root, Path(os.environ["VENDROID_BOOT_PROBE_ISO"]))
+    with appium_keepalive(driver):
+        report["boot"] = validate_secure_boot(
+            drive.path, evidence / "secure-boot-disabled", expected_secure_boot=False)
+    save()
+
+    drive.attach()
+    restart_and_scan(driver)
+    assert_detected_version(driver, os.environ["VENTOY_VERSION"])
+    status_before = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
+    assert status_before.get_attribute("text") == "Secure Boot: Disabled"
+    report["detected_before_repair"] = status_before.get_attribute("text")
+    save()
+
+    # Repair replaces VTOYEFI from the Secure-Boot-enabled bundled payload and must preserve off.
+    complete_operation(driver, "Repair")
+    drive.detach()
+    report["repaired_vtoyefi"] = inspect_image(drive.path, style, expected_secure_boot=False)["secure_boot"]
+    save()
+
+    drive.attach()
+    restart_and_scan(driver)
+    assert_detected_version(driver, os.environ["VENTOY_VERSION"])
+    status_after = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
+    assert status_after.get_attribute("text") == "Secure Boot: Disabled"
+    report["detected_after_repair"] = status_after.get_attribute("text")
+    driver.terminate_app(package_name)
     report["passed"] = True
     save()
 

@@ -128,6 +128,8 @@ def clear_ventoy_passed(report, profile, controller, commit, base_version):
 
 SECURE_BOOT_REPORT = "secure-boot.json"
 SECURE_BOOT_DIRECTORY = "secure-boot"
+SECURE_BOOT_POLICY_REPORT = "secure-boot-policy.json"
+SECURE_BOOT_DISABLED_DIRECTORY = "secure-boot-disabled"
 
 
 def secure_boot_passed(report, profile, controller, commit, base_version, evidence):
@@ -148,6 +150,38 @@ def secure_boot_passed(report, profile, controller, commit, base_version, eviden
             and negative.get("mok_enrolled") is False and negative.get("marker_seen") is False):
         return False
     # Re-read both guest consoles instead of trusting the recorded flags.
+    run = reports[0].parent
+    lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    if BOOT_MARKER not in lines or "VENDROID_CI_BOOT_FIRMWARE=efi" not in lines:
+        return False
+    refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
+    return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
+
+
+def secure_boot_policy_passed(report, profile, controller, commit, base_version, evidence):
+    """Preview exercises Secure Boot off, detection, enforced refusal, and Repair preservation; others keep it locked."""
+    if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
+        return False
+    if profile.channel != "preview":
+        return report.get("toggle_enabled") is False and report.get("default_checked") is True
+    boot = report["boot"]
+    if (report.get("toggle_enabled") is not True or report.get("expected_secure_boot") is not False
+            or boot.get("expected_secure_boot") is not False
+            or report["vtoyefi"].get("state") != "disabled" or boot["vtoyefi"].get("state") != "disabled"
+            or report["repaired_vtoyefi"].get("state") != "disabled"
+            or report.get("detected_before_repair") != "Secure Boot: Disabled"
+            or report.get("detected_after_repair") != "Secure Boot: Disabled"):
+        return False
+    reports = list((evidence / SECURE_BOOT_DISABLED_DIRECTORY).glob("secureboot-*/report.json"))
+    if len(reports) != 1 or read_report(reports[0]) != boot or boot.get("passed") is not True:
+        return False
+    positive, negative = boot["checks"]["positive"], boot["checks"]["negative"]
+    if not (positive.get("passed") is True and positive.get("marker_seen") is True
+            and positive.get("firmware_seen") is True and positive.get("secure_boot_enforced") is False
+            and positive.get("mok_enrolled") is False
+            and negative.get("passed") is True and negative.get("secure_boot_enforced") is True
+            and negative.get("mok_enrolled") is False and negative.get("marker_seen") is False):
+        return False
     run = reports[0].parent
     lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
     if BOOT_MARKER not in lines or "VENDROID_CI_BOOT_FIRMWARE=efi" not in lines:
@@ -209,11 +243,17 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                         read_report(evidence / SECURE_BOOT_REPORT), profile, controller, commit, base_version,
                         evidence,
                     )
-                    secure_result = "Pass: MOK boots, no MOK refused" if secure_ok else "FAIL / incomplete"
+                    policy_ok = commit is not None and secure_boot_policy_passed(
+                        read_report(evidence / SECURE_BOOT_POLICY_REPORT), profile, controller, commit, base_version,
+                        evidence,
+                    )
+                    label = "MOK + SB off/repair" if profile.channel == "preview" else "MOK + beta gate"
+                    secure_result = f"Pass: {label}" if (secure_ok and policy_ok) else "FAIL / incomplete"
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     secure_ok = False
+                    policy_ok = False
                     secure_result = "Missing or incomplete"
-                passed = passed and secure_ok
+                passed = passed and secure_ok and policy_ok
             passed = passed and lifecycle_ok
             rows.append(f"| {profile.channel} | {profile.layout.upper()} | {controller} | "
                         f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {clear_result} | "
