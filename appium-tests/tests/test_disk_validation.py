@@ -1211,6 +1211,7 @@ class VtoyefiSecureBootTests(unittest.TestCase):
         cases = {
             "BOOTX64.EFI is missing": {k: v for k, v in disabled.items() if k != dv._BOOTX64},
             "without /EFI/BOOT/grubx64_real.efi": {k: v for k, v in enabled.items() if k != dv._GRUBX64_REAL},
+            "without /EFI/BOOT/fbx64.efi": {k: v for k, v in enabled.items() if k != "/EFI/BOOT/fbx64.efi"},
             "without /ENROLL_THIS_KEY": {k: v for k, v in enabled.items() if k != dv.MOK_CERTIFICATE_PATH},
             "not Ventoy's GRUB": {**enabled, dv._GRUBX64_REAL: SHIM_X64},
             "remain beside a non-shim BOOTX64.EFI: /EFI/BOOT/mmx64.efi": {**disabled, "/EFI/BOOT/mmx64.efi": b"mm"},

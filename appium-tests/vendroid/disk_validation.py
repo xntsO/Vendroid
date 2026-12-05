@@ -299,6 +299,7 @@ def image_snapshot(path, expected_style: str, expected_secure_boot: bool | None 
 # Disabling copies grubx64_real.efi over BOOTX64.EFI and deletes the shim files;
 # the same happens for IA32 when grubia32_real.efi exists. fbx64.efi is kept.
 _BOOTX64 = "/EFI/BOOT/BOOTX64.EFI"
+_FBX64 = "/EFI/BOOT/fbx64.efi"
 _GRUBX64_REAL = "/EFI/BOOT/grubx64_real.efi"
 _BOOTIA32 = "/EFI/BOOT/BOOTIA32.EFI"
 _GRUBIA32_REAL = "/EFI/BOOT/grubia32_real.efi"
@@ -308,7 +309,7 @@ _SECURE_BOOT_IA32 = ("/EFI/BOOT/grubia32.efi", _GRUBIA32_REAL, "/EFI/BOOT/mmia32
 # Names from older payloads. 1.1.18 does not ship them, but partresize -s removes them.
 _SECURE_BOOT_LEGACY = ("/EFI/BOOT/grubx64.efi", "/EFI/BOOT/MokManager.efi")
 SECURE_BOOT_FILES = (_BOOTX64, *_SECURE_BOOT_X64, *_SECURE_BOOT_LEGACY, _BOOTIA32, *_SECURE_BOOT_IA32)
-_SECURE_BOOT_REPORTED_FILES = (*SECURE_BOOT_FILES, "/EFI/BOOT/fbx64.efi")
+_SECURE_BOOT_REPORTED_FILES = (*SECURE_BOOT_FILES, _FBX64)
 # Every shim since 15.3 carries this SBAT entry; GRUB's own images do not.
 _SHIM_SBAT = re.compile(rb"shim,[0-9]+,UEFI shim")
 _FAT_FILE_LIMIT = 16 * 1024 * 1024
@@ -467,6 +468,8 @@ def _classify_secure_boot(contents):
             problems.append("Shim BOOTX64.EFI without " + ", ".join(missing))
         elif contents[_GRUBX64_REAL] == boot or _SHIM_SBAT.search(contents[_GRUBX64_REAL]):
             problems.append("grubx64_real.efi is not Ventoy's GRUB behind the shim")
+        if _FBX64 not in present and "/EFI/BOOT/grubx64.efi" not in present:
+            problems.append(f"Shim BOOTX64.EFI without {_FBX64} or /EFI/BOOT/grubx64.efi")
         if ia32 or _BOOTIA32 in present:
             missing = [path for path in (_BOOTIA32, *_SECURE_BOOT_IA32) if path not in present]
             if missing:
@@ -490,8 +493,7 @@ def _vtoyefi_secure_boot(disk, partition):
         entry = _fat_lookup(volume, path)
         if entry is not None:
             contents[path] = _fat_read_file(volume, entry)
-    state, problems, shim, ia32_shim = _classify_secure_boot(
-        {path: data for path, data in contents.items() if path in SECURE_BOOT_FILES})
+    state, problems, shim, ia32_shim = _classify_secure_boot(contents)
     files = {path: ({"size": len(contents[path]), "sha256": hashlib.sha256(contents[path]).hexdigest()}
                     if path in contents else None) for path in _SECURE_BOOT_REPORTED_FILES}
     return {"state": state, "enabled": {"enabled": True, "disabled": False}.get(state),
