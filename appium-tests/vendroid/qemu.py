@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import AsyncExitStack
 import socket
 import time
 from pathlib import Path
@@ -213,9 +214,7 @@ class QEMUController:
         if index == 1:
             raise RuntimeError(f"Failed to delete device: {self._monitor.after}")
 
-    @async_to_sync_with_loop
-    async def detach_usb_drive(self, device_id: str, *, managed_node: bool = False):
-        """Wait for guest removal, then release the image before host inspection/writes."""
+    async def _remove_usb_device(self, device_id: str):
         await self._qmp.execute("device_del", {"id": device_id})
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -225,24 +224,31 @@ class QEMUController:
             await asyncio.sleep(0.1)
         else:
             raise TimeoutError(f"USB device {device_id} did not detach")
+
+    async def _release_image_node(self, node_name: str):
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                await self._qmp.execute("blockdev-del", {"node-name": node_name})
+                break
+            except Exception as error:
+                # QEMU may still be releasing the detached device's last
+                # reference. Retry only that specific, temporary condition.
+                if not any(message in str(error) for message in (
+                    f"Node {node_name} is in use", f"Block device {node_name} is in use"
+                )) or time.monotonic() >= deadline:
+                    raise
+                await asyncio.sleep(0.1)
+        nodes = await self._qmp.execute("query-named-block-nodes")
+        if any(node.get("node-name") == node_name for node in nodes):
+            raise RuntimeError(f"Detached image node {node_name} is still open")
+
+    @async_to_sync_with_loop
+    async def detach_usb_drive(self, device_id: str, *, managed_node: bool = False):
+        """Wait for guest removal, then release the image before host inspection/writes."""
+        await self._remove_usb_device(device_id)
         if managed_node:
-            node_name = f"{device_id}-image"
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    await self._qmp.execute("blockdev-del", {"node-name": node_name})
-                    break
-                except Exception as error:
-                    # QEMU may still be releasing the detached device's last
-                    # reference. Retry only that specific, temporary condition.
-                    if not any(message in str(error) for message in (
-                        f"Node {node_name} is in use", f"Block device {node_name} is in use"
-                    )) or time.monotonic() >= deadline:
-                        raise
-                    await asyncio.sleep(0.1)
-            nodes = await self._qmp.execute("query-named-block-nodes")
-            if any(node.get("node-name") == node_name for node in nodes):
-                raise RuntimeError(f"Detached image node {node_name} is still open")
+            await self._release_image_node(f"{device_id}-image")
             return
         blocks = await self._qmp.execute("query-block")
         if any(block["device"] == device_id for block in blocks):
@@ -299,7 +305,7 @@ class QEMUController:
                 slot_id = f"{reader_id}-lun{lun}"
                 device_args: dict = {
                     "driver": driver, "id": slot_id,
-                    "bus": f"{reader_id}.0", "lun": lun,
+                    "bus": f"{reader_id}.0", "scsi-id": 0, "lun": lun,
                 }
                 if slot.get("file") is not None:
                     node_name = f"{slot_id}-image"
@@ -316,43 +322,27 @@ class QEMUController:
                 if driver == "scsi-hd":
                     device_args["removable"] = True
                 await self._qmp.execute("device_add", device_args)
+            # A hotplugged usb-bot starts disconnected. Expose it to Android
+            # only once GET_MAX_LUN can see the complete, contiguous SCSI bus.
+            attached = {"path": f"/machine/peripheral/{reader_id}", "property": "attached"}
+            await self._qmp.execute("qom-set", {**attached, "value": True})
+            if await self._qmp.execute("qom-get", attached) is not True:
+                raise RuntimeError(f"USB card reader {reader_id} did not attach")
         except Exception:
-            try:
-                await self._qmp.execute("device_del", {"id": reader_id})
-            except Exception:
-                pass
-            for node_name in reversed(added_nodes):
-                try:
-                    await self._qmp.execute("blockdev-del", {"node-name": node_name})
-                except Exception:
-                    pass
+            await self._remove_card_reader(reader_id, added_nodes)
             raise
+
+    async def _remove_card_reader(self, reader_id: str, nodes: list[str]):
+        # Try every owned node even if one fails, including partial setup.
+        async with AsyncExitStack() as cleanup:
+            for name in nodes:
+                cleanup.push_async_callback(self._release_image_node, name)
+            await self._remove_usb_device(reader_id)
 
     @async_to_sync_with_loop
     async def detach_usb_card_reader(self, reader_id: str, *, luns_with_media: list[int]):
         """Detach a multi-LUN usb-bot reader and release all managed slot image nodes."""
-        await self._qmp.execute("device_del", {"id": reader_id})
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            children = await self._qmp.execute("qom-list", {"path": "/machine/peripheral"})
-            if not any(child["name"] == reader_id for child in children):
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise TimeoutError(f"USB card reader {reader_id} did not detach")
-        for lun in luns_with_media:
-            node_name = f"{reader_id}-lun{lun}-image"
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    await self._qmp.execute("blockdev-del", {"node-name": node_name})
-                    break
-                except Exception as error:
-                    if not any(message in str(error) for message in (
-                        f"Node {node_name} is in use", f"Block device {node_name} is in use"
-                    )) or time.monotonic() >= deadline:
-                        raise
-                    await asyncio.sleep(0.1)
+        await self._remove_card_reader(reader_id, [f"{reader_id}-lun{lun}-image" for lun in luns_with_media])
 
     # noinspection PyShadowingBuiltins
     def add_usb_drive(

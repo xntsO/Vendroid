@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vendroid.firmware_validation import (
     BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
 )
-from vendroid.validation_profiles import LARGE_DRIVE_BYTES, PROFILES, configured_version
+from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, PROFILES, configured_version
 
 
 COMMON_CHECKPOINTS = {
@@ -111,6 +111,33 @@ def large_drive_passed(report, profile, controller, commit, base_version):
     return report.get("blocked_without_writes") is True and "simulated_large_drive" not in report
 
 
+def card_reader_passed(report, profile, controller, commit, base_version):
+    if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
+        return False
+    offered, initial, selected = report["offered_luns"], report["initial_lun"], report["selected_lun"]
+    if (offered != [1, 2, 3] or initial != 1 or selected != 2
+            or any(type(lun) is not int for lun in (*offered, initial, selected))):
+        return False
+    cards = report["cards"]
+    if cards.keys() != {"1", "2", "3"}:
+        return False
+    before_hashes = set()
+    for lun, card in cards.items():
+        if card.get("read_only") is not (lun == "3"):
+            return False
+        before, after = card["before_sha256"], card["after_sha256"]
+        if not all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in (before, after)):
+            return False
+        if (before != after) != (lun == "2"):
+            return False
+        before_hashes.add(before)
+    installed = report["installed"]
+    return (len(before_hashes) == 3 and cards["2"]["after_sha256"] not in before_hashes
+            and installed.get("style") == profile.layout and installed.get("size_bytes") == CARD_BYTES
+            and installed["exfat"].get("label") == "SLOT3" and installed["exfat"].get("cluster_size") == 64 * 1024
+            and installed["secure_boot"].get("state") == "enabled")
+
+
 def clear_ventoy_passed(report, profile, controller, commit, base_version):
     if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
         return False
@@ -194,9 +221,9 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
     expected_commit = expected_commit or os.environ.get("GITHUB_SHA")
     base_version = base_version or configured_version()
     rows = ["# Vendroid automated validation", "",
-            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | Clear Ventoy "
-            "| Enforced Secure Boot |",
-            "|---|---|---|---|---|---|---|"]
+            "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | USB card reader "
+            "| Clear Ventoy | Enforced Secure Boot |",
+            "|---|---|---|---|---|---|---|---|"]
     passed = True
     commits = set()
     for profile in PROFILES.values():
@@ -205,6 +232,7 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
             evidence = directory / "validation"
             lifecycle_ok = False
             large_result = "Not scheduled"
+            reader_result = "Not scheduled"
             clear_result = "Not scheduled"
             secure_result = "Not scheduled"
             commit = None
@@ -228,6 +256,15 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                     large_ok = False
                     large_result = "Missing or incomplete"
                 passed = passed and large_ok
+                try:
+                    reader_ok = commit is not None and card_reader_passed(
+                        read_report(evidence / "card-reader.json"), profile, controller, commit, base_version,
+                    )
+                    reader_result = "Pass: only Slot 3 changed" if reader_ok else "FAIL / incomplete"
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    reader_ok = False
+                    reader_result = "Missing or incomplete"
+                passed = passed and reader_ok
                 try:
                     clear_ok = commit is not None and clear_ventoy_passed(
                         read_report(evidence / "clear-ventoy.json"), profile, controller, commit, base_version,
@@ -256,8 +293,8 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                 passed = passed and secure_ok and policy_ok
             passed = passed and lifecycle_ok
             rows.append(f"| {profile.channel} | {profile.layout.upper()} | {controller} | "
-                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {clear_result} | "
-                        f"{secure_result} |")
+                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {reader_result} | "
+                        f"{clear_result} | {secure_result} |")
     passed = passed and len(commits) == 1
     rows.extend(["", f"Overall: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
                  "All results above use virtual disks and emulated firmware. Secure Boot runs only in QEMU's OVMF "
