@@ -233,6 +233,12 @@ data class ConfirmOperationActivityState(
     val targetVentoyVersion: String?
         get() = ventoyOptions.onlinePayloadVersion ?: bundledVentoyVersion
 
+    val isOnlineUpdateBusy: Boolean
+        get() = onlineState == VentoyOnlineState.Checking || onlineState == VentoyOnlineState.Downloading
+
+    val canConfirmWrite: Boolean
+        get() = selectedDevice != null && hasUsbPermission && !isOnlineUpdateBusy
+
     companion object {
         val Empty: ConfirmOperationActivityState
             get() = ConfirmOperationActivityState()
@@ -425,6 +431,7 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
             it.copy(
                 selectedLun = lun,
                 // Never show the previous card's status while scanning a different slot.
+                operation = Intents.OPERATION_VENTOY_INSTALL,
                 installedVentoyVersion = null,
                 installedSecureBootEnabled = null,
                 scannedDiskSizeBytes = 0,
@@ -465,11 +472,7 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
     }
 
     fun checkForOnlinePayload(updater: VentoyOnlineUpdater, bundledVersion: String) {
-        if (_state.value.onlineState in setOf(
-                VentoyOnlineState.Checking,
-                VentoyOnlineState.Downloading,
-            )
-        ) return
+        if (_state.value.isOnlineUpdateBusy) return
 
         _state.update {
             it.copy(

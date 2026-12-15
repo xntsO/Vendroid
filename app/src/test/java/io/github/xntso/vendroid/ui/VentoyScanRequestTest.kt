@@ -94,6 +94,7 @@ class VentoyScanRequestTest {
         val slots = remaining + VentoyLogicalUnit(1, result.diskSizeBytes, 512)
         viewModel.setState(
             viewModel.state.value.copy(
+                operation = Intents.OPERATION_VENTOY_UPDATE,
                 selectedLun = 0,
                 availableLuns = slots,
                 hasRecognizedVentoy = true,
@@ -104,6 +105,7 @@ class VentoyScanRequestTest {
             ),
         )
         viewModel.selectVentoyLun(1)
+        assertEquals(Intents.OPERATION_VENTOY_INSTALL, viewModel.state.value.operation)
         repeat(2) { attempt ->
             if (attempt > 0) viewModel.retryVentoyScan()
             val request = viewModel.state.value.ventoyScanRequest!!
@@ -113,6 +115,7 @@ class VentoyScanRequestTest {
             }
             val failed = viewModel.state.value
             assertEquals(VentoyDriveState.ScanFailed, failed.ventoyDriveState)
+            assertEquals(Intents.OPERATION_VENTOY_INSTALL, failed.operation)
             assertEquals(1, failed.selectedLun)
             assertEquals(1, failed.ventoyOptions.targetLun)
             assertNull(failed.ventoyOptions.expectedMediaIdentity)
@@ -175,6 +178,11 @@ class VentoyScanRequestTest {
             val state = write.state
             assertTrue(write.isCurrent(state))
             assertFalse(write.isCurrent(state.copy(hasUsbPermission = false)))
+            for (status in listOf(VentoyOnlineState.Checking, VentoyOnlineState.Downloading)) {
+                val busy = state.copy(onlineState = status)
+                assertFalse(busy.canConfirmWrite)
+                assertFalse(write.copy(state = busy).isCurrent(busy))
+            }
             assertFalse(write.isCurrent(state.copy(ventoyScanGeneration = state.ventoyScanGeneration + 1)))
             val swapped = state.ventoyOptions.copy(
                 expectedMediaIdentity = identity.copy(headSha256 = "b".repeat(64)),

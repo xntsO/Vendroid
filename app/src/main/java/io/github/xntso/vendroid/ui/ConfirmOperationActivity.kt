@@ -898,7 +898,7 @@ fun ConfirmationView(
                                     OutlinedButton(
                                         modifier = Modifier.appiumTag("ventoyClearButton"),
                                         onClick = onClearVentoy,
-                                        enabled = uiState.hasUsbPermission,
+                                        enabled = uiState.canConfirmWrite,
                                         colors = ButtonDefaults.outlinedButtonColors(
                                             contentColor = MaterialTheme.colorScheme.error,
                                         ),
@@ -1108,13 +1108,7 @@ fun ConfirmationView(
             Button(
                 modifier = Modifier.appiumTag("writeImageButton"),
                 onClick = onConfirm,
-                enabled = uiState.selectedDevice != null &&
-                    uiState.hasUsbPermission &&
-                    ventoyReady &&
-                    uiState.onlineState !in setOf(
-                        VentoyOnlineState.Checking,
-                        VentoyOnlineState.Downloading,
-                    ),
+                enabled = uiState.canConfirmWrite && ventoyReady,
             ) {
                 Text(
                     text = stringResource(
