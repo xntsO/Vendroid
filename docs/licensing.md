@@ -4,7 +4,7 @@ Vendroid is GPL-3.0 software that also distributes other people's programs: the 
 
 ## Bundled Ventoy
 
-The APK carries boot files from the official Ventoy Linux release pinned in `app/build.gradle.kts`: `boot/boot.img`, `boot/core.img.xz`, and `ventoy/ventoy.disk.img.xz`. Vendroid does not modify them. That release's tarball contains no license texts, so Vendroid supplies them.
+The APK carries `boot/boot.img`, `boot/core.img.xz`, and `ventoy/ventoy.disk.img.xz` unchanged from the official Ventoy Linux release pinned in `app/build.gradle.kts`. When Secure Boot support is disabled, Vendroid adjusts the EFI files in the installed copy. The bundled archive stays unchanged. The upstream Linux tarball contains no license texts, so Vendroid supplies them.
 
 | Item | Value |
 | --- | --- |

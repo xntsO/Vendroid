@@ -206,9 +206,13 @@ def check_notices(lock, root=ROOT):
     root = Path(root)
     documents = ["README.md", "docs/licensing.md", "docs/releases/README.md",
                  "fastlane/metadata/android/en-US/full_description.txt"]
-    notes = f"docs/releases/{app_version(root)}.md"
+    version = app_version(root)
+    notes = f"docs/releases/{version}.md"
     if (root / notes).is_file():
         documents.append(notes)
+    # Numbered beta notes accompany an APK too. Older app versions keep their own source pins.
+    documents.extend(path.relative_to(root).as_posix() for path in
+                     sorted((root / "docs/releases").glob(f"{version}-beta.*.md")))
     for relative in documents:
         path = root / relative
         require(path.is_file(), f"{relative} is missing")

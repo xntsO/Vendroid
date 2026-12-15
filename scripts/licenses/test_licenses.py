@@ -233,10 +233,11 @@ class LockFixtures(unittest.TestCase):
             (root / relative).write_text(text, encoding="utf-8")
         notice = f"Source: {tag_url(self.lock)} at commit {COMMIT}\n"
         documents = ("README.md", "docs/licensing.md", "docs/releases/README.md", "docs/releases/0.2.0.md",
-                     "fastlane/metadata/android/en-US/full_description.txt")
+                     "docs/releases/0.2.0-beta.1.md", "fastlane/metadata/android/en-US/full_description.txt")
         for relative in documents:
             (root / relative).parent.mkdir(parents=True, exist_ok=True)
             (root / relative).write_text(notice, encoding="utf-8")
+        (root / "docs/releases/0.1.0-beta.1.md").write_text("Historical source pin", encoding="utf-8")
         check_pins(self.lock, root)
         check_notices(self.lock, root)
         for relative in documents:

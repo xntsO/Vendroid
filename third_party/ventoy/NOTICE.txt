@@ -1,10 +1,10 @@
 Ventoy 1.1.18 in Vendroid
 =========================
 
-Vendroid writes boot files from the official Ventoy 1.1.18 Linux release to
-your USB drive: boot/boot.img, boot/core.img.xz and ventoy/ventoy.disk.img.xz.
-Vendroid does not modify them. Vendroid is not affiliated with the Ventoy
-project.
+Vendroid bundles boot/boot.img, boot/core.img.xz and ventoy/ventoy.disk.img.xz
+unchanged from the official Ventoy 1.1.18 Linux release. For drives with
+Secure Boot support disabled, Vendroid adjusts the EFI files on the installed
+copy. Vendroid is not affiliated with the Ventoy project.
 
 Release: https://github.com/ventoy/Ventoy/releases/tag/v1.1.18
 
@@ -36,7 +36,7 @@ repository:
   Commit:  https://github.com/ventoy/Ventoy/commit/6116894ab8abdf3ef8d43411a6732d34ee19214e
   Archive: https://github.com/ventoy/Ventoy/archive/refs/tags/v1.1.18.tar.gz
 
-Every Vendroid release on GitHub also carries a copy of that archive as
+The GitHub release for this Vendroid build provides that archive as
 ventoy-1.1.18-source.tar.gz, with this License folder and a checksum list:
 
   https://github.com/xntsO/Vendroid/releases
@@ -57,7 +57,7 @@ upstream versions:
   https://busybox.net/downloads/busybox-1.31.0.tar.bz2
   https://busybox.net/downloads/busybox-1.32.0.tar.bz2
 
-Every Vendroid release on GitHub carries a copy of these five archives too.
+The same release includes copies of these five archives.
 
 
 Versions downloaded in the app

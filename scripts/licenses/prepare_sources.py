@@ -113,7 +113,8 @@ def guide(lock):
     lines = [
         f"# Third-party source for Vendroid's bundled Ventoy {version}",
         "",
-        f"Vendroid installs unmodified boot files from the official Ventoy {version} Linux release.",
+        f"Vendroid bundles unmodified boot files from the official Ventoy {version} Linux release.",
+        "When Secure Boot support is disabled, Vendroid adjusts the EFI files in the installed copy.",
         "These files are the source and license texts for that payload.",
         "",
         f"- `{lock['source_archive']['name']}`: the complete Ventoy source tree at tag `{lock['tag']}`,",
