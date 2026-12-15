@@ -210,9 +210,14 @@ def check_notices(lock, root=ROOT):
     notes = f"docs/releases/{version}.md"
     if (root / notes).is_file():
         documents.append(notes)
-    # Numbered beta notes accompany an APK too. Older app versions keep their own source pins.
-    documents.extend(path.relative_to(root).as_posix() for path in
-                     sorted((root / "docs/releases").glob(f"{version}-beta.*.md")))
+    # The payload may have changed since a previous beta of the same app version.
+    betas = {}
+    for path in (root / "docs/releases").glob(f"{version}-beta.*.md"):
+        match = re.fullmatch(rf"{re.escape(version)}-beta\.([1-9][0-9]*)\.md", path.name)
+        if match:
+            betas[int(match[1])] = path
+    if betas:
+        documents.append(betas[max(betas)].relative_to(root).as_posix())
     for relative in documents:
         path = root / relative
         require(path.is_file(), f"{relative} is missing")

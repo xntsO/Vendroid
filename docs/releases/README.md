@@ -12,7 +12,7 @@ The stable tag workflow uses the matching version file, such as [0.3.0.md](0.3.0
 
 ## Third-party source section
 
-Every release that carries an APK must include this section, stable or beta. Copy it and keep the version, tag, and commit equal to [`third_party/ventoy/source-lock.json`](../../third_party/ventoy/source-lock.json). CI fails when the notes for the checked-in app version name another tag or commit.
+Every release that carries an APK must include this section, stable or beta. Copy it and keep the version, tag, and commit equal to [`third_party/ventoy/source-lock.json`](../../third_party/ventoy/source-lock.json). For the checked-in app version, CI checks the stable notes and the highest numbered beta notes when those files exist. Keep earlier releases' source references with their original builds.
 
 ```markdown
 ## Third-party source
