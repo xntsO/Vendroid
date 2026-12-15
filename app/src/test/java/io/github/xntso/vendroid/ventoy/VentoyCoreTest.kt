@@ -7,7 +7,6 @@ import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
 import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
 import io.github.xntso.vendroid.utils.exception.WriteProtectedException
-import io.github.xntso.vendroid.utils.exception.base.FatalException
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,6 +28,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.time.Duration
+import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 
 class VentoyLayoutTest {
@@ -462,6 +462,14 @@ class VentoyMediaErrorTest {
     }
 
     @Test
+    fun `cancelling a metadata scan stops clear before the first write`() {
+        val device = installedGptDevice()
+        val info = VentoyDiskScanner().scan(device)!!
+        val offset = info.partition2StartSector * VentoyDiskLayout.SECTOR_SIZE
+        assertAbortsBeforeWriting(device, offset, CancellationException()) { VentoyCleaner().clear(it) }
+    }
+
+    @Test
     fun `a card change during version or Secure Boot detection blocks both update and metadata repair`() {
         val device = installedGptDevice()
         val info = VentoyDiskScanner().scan(device)!!
@@ -482,7 +490,7 @@ class VentoyMediaErrorTest {
     private fun assertAbortsBeforeWriting(
         device: RawBlockDevice,
         targetOffset: Long,
-        failure: FatalException,
+        failure: Exception,
         onRead: Int = 1,
         operation: (RawBlockDevice) -> Unit,
     ) {
@@ -499,9 +507,9 @@ class VentoyMediaErrorTest {
             }
         }
         val tracked = WriteTrackingDevice(changingDevice)
-        val thrown = assertThrows<FatalException> { operation(tracked) }
+        val thrown = org.junit.jupiter.api.Assertions.assertThrows(failure.javaClass) { operation(tracked) }
         assertSame(failure, thrown)
-        assertTrue(tracked.writes.isEmpty(), "Unexpected writes after a fatal read at $targetOffset")
+        assertTrue(tracked.writes.isEmpty(), "Unexpected writes after an interrupted read at $targetOffset")
     }
 }
 
