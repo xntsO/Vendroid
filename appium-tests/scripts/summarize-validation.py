@@ -231,9 +231,6 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
             directory = root / f"qemu-diagnostics-{profile.channel}-{controller}"
             evidence = directory / "validation"
             lifecycle_ok = False
-            large_result = "Not scheduled"
-            reader_result = "Not scheduled"
-            clear_result = "Not scheduled"
             secure_result = "Not scheduled"
             commit = None
             try:
@@ -245,35 +242,26 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                 lifecycle_ok = lifecycle_passed(report, profile, controller, commit, base_version, evidence)
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 lifecycle_ok = False
-            if controller == "xhci":
+            storage_checks = (
+                ("large-drive.json", large_drive_passed,
+                 "Preview GPT" if profile.supports_large_drives else "blocked without writes"),
+                ("card-reader.json", card_reader_passed, "only Slot 3 changed"),
+                ("clear-ventoy.json", clear_ventoy_passed, "exFAT and unallocated"),
+            )
+            storage_results = []
+            for filename, verify, success in storage_checks:
+                if controller != "xhci":
+                    storage_results.append("Not scheduled")
+                    continue
                 try:
-                    large_ok = commit is not None and large_drive_passed(
-                        read_report(evidence / "large-drive.json"), profile, controller, commit, base_version,
+                    valid = commit is not None and verify(
+                        read_report(evidence / filename), profile, controller, commit, base_version,
                     )
-                    policy = "Preview GPT" if profile.supports_large_drives else "blocked without writes"
-                    large_result = f"Pass: {policy}" if large_ok else "FAIL / incomplete"
+                    storage_results.append(f"Pass: {success}" if valid else "FAIL / incomplete")
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                    large_ok = False
-                    large_result = "Missing or incomplete"
-                passed = passed and large_ok
-                try:
-                    reader_ok = commit is not None and card_reader_passed(
-                        read_report(evidence / "card-reader.json"), profile, controller, commit, base_version,
-                    )
-                    reader_result = "Pass: only Slot 3 changed" if reader_ok else "FAIL / incomplete"
-                except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                    reader_ok = False
-                    reader_result = "Missing or incomplete"
-                passed = passed and reader_ok
-                try:
-                    clear_ok = commit is not None and clear_ventoy_passed(
-                        read_report(evidence / "clear-ventoy.json"), profile, controller, commit, base_version,
-                    )
-                    clear_result = "Pass: exFAT and unallocated" if clear_ok else "FAIL / incomplete"
-                except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                    clear_ok = False
-                    clear_result = "Missing or incomplete"
-                passed = passed and clear_ok
+                    valid = False
+                    storage_results.append("Missing or incomplete")
+                passed = passed and valid
             if controller == SECURE_BOOT_CONTROLLER:
                 try:
                     secure_ok = commit is not None and secure_boot_passed(
@@ -293,8 +281,8 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                 passed = passed and secure_ok and policy_ok
             passed = passed and lifecycle_ok
             rows.append(f"| {profile.channel} | {profile.layout.upper()} | {controller} | "
-                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {large_result} | {reader_result} | "
-                        f"{clear_result} | {secure_result} |")
+                        f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {' | '.join(storage_results)} | "
+                        f"{secure_result} |")
     passed = passed and len(commits) == 1
     rows.extend(["", f"Overall: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
                  "All results above use virtual disks and emulated firmware. Secure Boot runs only in QEMU's OVMF "
