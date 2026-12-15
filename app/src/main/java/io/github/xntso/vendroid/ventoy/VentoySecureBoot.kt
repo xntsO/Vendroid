@@ -27,7 +27,7 @@ internal object VentoySecureBoot {
     private val BOOT_IA32_SHORT_NAME = "BOOTIA32EFI".encodeToByteArray()
 
     fun isEnabled(device: RawBlockDevice, partitionStartSector: Long): Boolean? =
-        runCatching { detect(Fat16Reader(device, partitionStartSector)) }.getOrNull()
+        readDiskMetadataOrNull { detect(Fat16Reader(device, partitionStartSector)) }
 
     fun detect(fat: Fat16Reader): Boolean? = when {
         fat.fileExists(GRUB_X64_REAL_PATH) -> true
