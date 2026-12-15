@@ -1,4 +1,4 @@
-"""Replay delayed USB dialogs without allowing an unconfirmed permission grant."""
+"""Replay Appium setup, confirmation scrolling and delayed USB dialogs."""
 
 from pathlib import Path
 import tempfile
@@ -6,8 +6,27 @@ import unittest
 from unittest.mock import Mock, patch
 
 from selenium.common import StaleElementReferenceException, TimeoutException
+from selenium.common.exceptions import WebDriverException
 
 from vendroid import actions, utils
+
+
+class AndroidSessionTest(unittest.TestCase):
+    def test_only_a_slow_settings_helper_retries_before_the_test_starts(self):
+        error = WebDriverException("Appium Settings app is not running after 5000ms")
+        session = Mock()
+        with patch.object(utils.appium.webdriver, "Remote", side_effect=[error, session]) as start:
+            self.assertIs(session, utils.start_android_session(options=Mock(), client_config=Mock()))
+            self.assertEqual(2, start.call_count)
+
+    def test_another_error_or_second_timeout_blocks_the_test(self):
+        timeout = WebDriverException("Appium Settings app is not running after 5000ms")
+        for error, attempts in ((WebDriverException("Android device offline"), 1), (timeout, 2)):
+            with self.subTest(error=error), patch.object(utils.appium.webdriver, "Remote", side_effect=error) as start:
+                with self.assertRaises(WebDriverException) as raised:
+                    utils.start_android_session(options=Mock(), client_config=Mock())
+                self.assertIs(error, raised.exception)
+                self.assertEqual(attempts, start.call_count)
 
 
 class ConfirmationScrollTest(unittest.TestCase):

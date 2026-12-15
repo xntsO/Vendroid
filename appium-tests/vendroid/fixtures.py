@@ -10,7 +10,7 @@ from appium.webdriver.client_config import AppiumClientConfig
 from vendroid import activity_name, package_name
 from vendroid.config import Config
 from vendroid.qemu import QEMUController
-from vendroid.utils import denoise_logcat, execute_script, get_adb_udid, write_app_filtered_logcat
+from vendroid.utils import denoise_logcat, execute_script, get_adb_udid, start_android_session, write_app_filtered_logcat
 from pathlib import Path
 from typing import Generator
 
@@ -52,10 +52,7 @@ def driver(appium_service, request) -> Generator[appium.webdriver.Remote, None, 
     options.new_command_timeout = 900
     client_config = AppiumClientConfig(remote_server_addr=f"http://{Config.APPIUM_HOST}:{Config.APPIUM_PORT}")
     print("[DEBUG] Connecting to Appium...")
-    _driver = appium.webdriver.Remote(
-        options=options,
-        client_config=client_config,
-    )
+    _driver = start_android_session(options=options, client_config=client_config)
     # noinspection PyBroadException
     try:
         status = _driver.get_status()

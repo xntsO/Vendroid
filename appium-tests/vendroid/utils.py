@@ -7,6 +7,7 @@ from selenium.common import (
     NoSuchElementException,
     StaleElementReferenceException,
 )
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.support.wait import WebDriverWait
 from typing import Any
 
@@ -20,6 +21,17 @@ def used(*a, **k):
 
 def execute_script(driver: appium.webdriver.Remote, script: str, *args: Any) -> Any:
     return driver.execute_script(script, *args)
+
+
+def start_android_session(*, options, client_config):
+    """Bliss can take longer than the Android driver's fixed five seconds to start its helper."""
+    try:
+        return appium.webdriver.Remote(options=options, client_config=client_config)
+    except WebDriverException as error:
+        if "Appium Settings app is not running after 5000ms" not in str(error):
+            raise
+        print("Appium Settings did not start in five seconds. Retrying session setup once.")
+    return appium.webdriver.Remote(options=options, client_config=client_config)
 
 
 def capture_failure_screen(driver, evidence_dir, name):
