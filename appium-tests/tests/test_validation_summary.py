@@ -90,7 +90,7 @@ class ValidationSummaryTest(unittest.TestCase):
                     self.write(evidence / "large-drive.json", large)
                     self.write(evidence / "card-reader.json", {
                         **identity, "layout": profile.layout, "offered_luns": [1, 2, 3],
-                        "initial_lun": 1, "selected_lun": 2,
+                        "initial_lun": 1, "selected_lun": 2, "cancelled_clear_lun": 2,
                         "cards": {
                             "1": {"read_only": False, "before_sha256": "a" * 64, "after_sha256": "a" * 64},
                             "2": {"read_only": False, "before_sha256": "b" * 64, "after_sha256": "d" * 64},
@@ -341,6 +341,7 @@ class ValidationSummaryTest(unittest.TestCase):
             ("passed", False), ("commit", "b" * 40), ("usb_bus", "uhci.0"), ("layout", "mbr"),
             ("offered_luns", [0, 1, 2, 3]), ("offered_luns", [1, 2]), ("initial_lun", True),
             ("initial_lun", 2), ("selected_lun", 1), ("selected_lun", 3), ("cards.1", None),
+            ("cancelled_clear_lun", 1), ("cancelled_clear_lun", None),
             ("cards.1.read_only", True), ("cards.3.read_only", False),
             ("cards.1.after_sha256", "f" * 64), ("cards.3.after_sha256", "f" * 64),
             ("cards.2.after_sha256", "b" * 64), ("cards.2.after_sha256", "a" * 64),

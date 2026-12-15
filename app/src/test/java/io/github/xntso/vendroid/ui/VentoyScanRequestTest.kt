@@ -150,6 +150,33 @@ class VentoyScanRequestTest {
     }
 
     @Test
+    fun `confirmation identifies only the scanned card and skips ordinary single drives`() {
+        val viewModel = readyViewModel()
+        val first = VentoyLogicalUnit(0, result.diskSizeBytes, 512)
+        val second = first.copy(lun = 1)
+        val identity = VentoyMediaIdentity(0, result.diskSizeBytes, 512, "a".repeat(64), null, null)
+        fun scanSlot(slot: VentoyLogicalUnit, slots: List<VentoyLogicalUnit>) {
+            viewModel.setVentoyScanResult(
+                diskInfo = null,
+                hasAnyPartition = false,
+                diskSizeBytes = slot.sizeBytes,
+                bundledVersion = result.bundledVersion,
+                selectedLun = slot.lun,
+                availableLuns = slots,
+                mediaIdentity = identity.copy(lun = slot.lun),
+            )
+        }
+        scanSlot(first, listOf(first))
+        assertNull(viewModel.state.value.confirmationSlot)
+        scanSlot(first, listOf(first, second))
+        assertEquals(first, viewModel.state.value.confirmationSlot)
+        viewModel.selectVentoyLun(second.lun)
+        assertNull(viewModel.state.value.confirmationSlot)
+        scanSlot(second, listOf(second))
+        assertEquals(second, viewModel.state.value.confirmationSlot)
+    }
+
+    @Test
     fun `pending writes require the same completed scan and card the user confirmed`() {
         val viewModel = readyViewModel()
         val identity = VentoyMediaIdentity(2, result.diskSizeBytes, 512, "a".repeat(64), null, null)

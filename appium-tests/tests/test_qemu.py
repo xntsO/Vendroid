@@ -441,7 +441,26 @@ def selected_reader_lun(driver):
     label = get_wait(driver, 15).until(lambda d: d.find_element(
         "xpath", '//*[@resource-id="ventoyLunSelectorButton"]/descendant-or-self::*[starts-with(@text,"Slot ")]',
     ).get_attribute("text"))
+    warning = wait_for_element(driver, '//*[@resource-id="ventoyConfirmationSlot"]', timeout=15)
+    assert warning.is_displayed() and warning.get_attribute("text") == label, \
+        "The fixed warning must identify the same slot and capacity as the selector"
     return int(label.split()[1]) - 1  # UI labels are one-based.
+
+
+def select_reader_card(driver, lun, *, evidence=None):
+    wait_for_element(driver, '//*[@resource-id="ventoyLunSelectorButton"]').click()
+    wait_for_element(driver, '//*[@resource-id="ventoyLunOption_3"]', timeout=15)
+    options = driver.find_elements("xpath", '//*[starts-with(@resource-id,"ventoyLunOption_")]')
+    offered = sorted(int(row.get_attribute("resource-id").split("_")[-1]) for row in options)
+    if evidence is not None:
+        driver.save_screenshot(str(evidence / "card-reader-slots.png"))
+    assert offered == [1, 2, 3]
+    option = f'//*[@resource-id="ventoyLunOption_{lun}"]'
+    wait_for_element(driver, option).click()
+    get_wait(driver, 15).until_not(lambda d: d.find_elements("xpath", option))
+    selected = selected_reader_lun(driver)
+    assert selected == lun
+    return offered, selected
 
 
 @pytest.mark.qemu
@@ -480,20 +499,27 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         app.grant_usb_permission(driver)
         report["initial_lun"] = selected_reader_lun(driver)
         assert report["initial_lun"] == 1
-        wait_for_element(driver, '//*[@resource-id="ventoyLunSelectorButton"]').click()
-        wait_for_element(driver, '//*[@resource-id="ventoyLunOption_3"]', timeout=15)
-        options = driver.find_elements("xpath", '//*[starts-with(@resource-id,"ventoyLunOption_")]')
-        report["offered_luns"] = sorted(int(row.get_attribute("resource-id").split("_")[-1]) for row in options)
-        driver.save_screenshot(str(evidence / "card-reader-slots.png"))
-        assert report["offered_luns"] == [1, 2, 3]
-        wait_for_element(driver, '//*[@resource-id="ventoyLunOption_2"]').click()
-        get_wait(driver, 15).until_not(lambda d: d.find_elements("xpath", '//*[@resource-id="ventoyLunOption_2"]'))
-        report["selected_lun"] = selected_reader_lun(driver)
-        assert report["selected_lun"] == 2
+        report["offered_luns"], report["selected_lun"] = select_reader_card(driver, 2, evidence=evidence)
         driver.save_screenshot(str(evidence / "card-reader-selected.png"))
         save()
         reveal_confirmation_control(driver, "ventoyAdvancedOptionsButton")
         install_with_profile(driver, profile, "SLOT3")
+
+        # Reopen the same reader, identify the installed card in the destructive
+        # dialog and cancel. The independent host inspection below must still find it intact.
+        restart_and_scan(driver)
+        assert selected_reader_lun(driver) == report["initial_lun"]
+        _, selected = select_reader_card(driver, 2)
+        label = wait_for_element(driver, '//*[@resource-id="ventoyConfirmationSlot"]').get_attribute("text")
+        reveal_confirmation_control(driver, "ventoyClearButton")
+        wait_for_element(driver, '//*[@resource-id="ventoyClearButton"]', timeout=15).click()
+        warning = wait_for_element(driver, '//*[@resource-id="ventoyClearWarning"]', timeout=15)
+        assert label in warning.get_attribute("text")
+        driver.save_screenshot(str(evidence / "card-reader-clear.png"))
+        wait_for_element(driver, '//*[@resource-id="ventoyClearCancelButton"]').click()
+        get_wait(driver, 15).until_not(lambda d: d.find_elements("xpath", '//*[@resource-id="ventoyClearWarning"]'))
+        assert selected_reader_lun(driver) == selected
+        report["cancelled_clear_lun"] = selected
     finally:
         qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
         for lun, path in cards.items():

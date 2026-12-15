@@ -239,6 +239,15 @@ data class ConfirmOperationActivityState(
     val canConfirmWrite: Boolean
         get() = selectedDevice != null && hasUsbPermission && !isOnlineUpdateBusy
 
+    /** Identify the scanned card even when the slot picker has scrolled off the screen. */
+    val confirmationSlot: VentoyLogicalUnit?
+        get() {
+            val lun = ventoyOptions.expectedMediaIdentity?.lun ?: return null
+            if (lun != selectedLun || lun != ventoyOptions.targetLun) return null
+            if (lun == 0 && availableLuns.size == 1) return null
+            return availableLuns.selectedSlot(lun)
+        }
+
     companion object {
         val Empty: ConfirmOperationActivityState
             get() = ConfirmOperationActivityState()

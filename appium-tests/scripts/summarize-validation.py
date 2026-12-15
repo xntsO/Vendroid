@@ -115,8 +115,9 @@ def card_reader_passed(report, profile, controller, commit, base_version):
     if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
         return False
     offered, initial, selected = report["offered_luns"], report["initial_lun"], report["selected_lun"]
-    if (offered != [1, 2, 3] or initial != 1 or selected != 2
-            or any(type(lun) is not int for lun in (*offered, initial, selected))):
+    cancelled = report["cancelled_clear_lun"]
+    if (offered != [1, 2, 3] or initial != 1 or selected != 2 or cancelled != selected
+            or any(type(lun) is not int for lun in (*offered, initial, selected, cancelled))):
         return False
     cards = report["cards"]
     if cards.keys() != {"1", "2", "3"}:
