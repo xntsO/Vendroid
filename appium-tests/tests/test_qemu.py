@@ -26,7 +26,9 @@ from vendroid.firmware_validation import (
 )
 from vendroid.service_recording import ServiceRecording
 from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, configured_profile, configured_version
-from vendroid.utils import capture_failure_screen, get_wait, used, wait_for_element
+from vendroid.utils import (
+    capture_failure_screen, get_wait, hide_touch_indicators, restore_touch_indicators, used, wait_for_element,
+)
 
 used(appium_service)
 
@@ -480,8 +482,14 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         report["cards"][str(lun)] = {"read_only": lun == 3, "before_sha256": file_digest(path)}
     save()
 
+    original_settings = {}
     qemu.add_managed_usb_card_reader("card-reader", bus=validation_bus, slots=slots)
     try:
+        try:
+            hide_touch_indicators(driver, original_settings)
+        except Exception as error:
+            # Overlay-free documentation captures are optional. The USB assertions still run.
+            report["overlay_error"] = type(error).__name__
         sleep(3)  # As for ValidationDrive, let Android enumerate the hotplugged device.
         app.tap_install_ventoy(driver)
         app.select_first_usb_device_if_multiple(driver)
@@ -513,6 +521,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         capture_failure_screen(driver, evidence, "card-reader-connected")
         raise
     finally:
+        report["restore_errors"] = restore_touch_indicators(driver, original_settings)
         qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
         for lun, path in cards.items():
             report["cards"][str(lun)]["after_sha256"] = file_digest(path)

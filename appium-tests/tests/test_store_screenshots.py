@@ -12,7 +12,9 @@ import pytest
 
 from vendroid import actions, package_name
 from vendroid.fixtures import appium_service, driver
-from vendroid.utils import get_wait, run_adb_command, used, wait_for_element
+from vendroid.utils import (
+    get_wait, hide_touch_indicators, restore_touch_indicators, run_adb_command, used, wait_for_element,
+)
 from vendroid.validation_profiles import configured_profile
 
 used(appium_service)
@@ -68,9 +70,7 @@ def test_capture_real_store_screenshots(driver):
         # The original 1280x800 viewport is already exercised by required USB tests.
         # Resizing to 720px clips the permission button in the scrollable confirmation.
         report["capture_stage"] = "hide-input-overlays"
-        for name in ("pointer_location", "show_touches"):
-            original_settings[name] = shell_output(driver, "settings", "get", "system", name)
-            shell_output(driver, "settings", "put", "system", name, "0")
+        hide_touch_indicators(driver, original_settings)
         report["capture_stage"] = "launch-home"
         driver.terminate_app(package_name)
         driver.activate_app(package_name)
@@ -114,14 +114,7 @@ def test_capture_real_store_screenshots(driver):
         report["diagnostic_files"] = ["capture-traceback.txt"]
         capture_failure_diagnostics(driver, directory, report)
     finally:
-        for name, value in original_settings.items():
-            try:
-                if value == "null":
-                    shell_output(driver, "settings", "delete", "system", name)
-                else:
-                    shell_output(driver, "settings", "put", "system", name, value)
-            except Exception as error:
-                report["restore_errors"].append(f"{name} restore failed: {type(error).__name__}")
+        report["restore_errors"] = restore_touch_indicators(driver, original_settings)
         if report["restore_errors"]:
             report["store_ready"] = False
         (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
