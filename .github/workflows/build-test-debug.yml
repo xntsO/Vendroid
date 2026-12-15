@@ -456,8 +456,8 @@ jobs:
             https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-linux.tar.gz
           echo 'dfed601b689fa4f552bc4c44dc0a45ef893226630fb11f43ca3ab618ff429279  .vendroid-cache/ventoy-1.1.15-linux.tar.gz' | sha256sum -c -
           echo 'd86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54  .vendroid-cache/ventoy-1.1.18-linux.tar.gz' | sha256sum -c -
-          # No release is newer than the bundled 1.1.18: relabel its verified boot files as 1.1.99
-          # so the lifecycle can prove that a newer installed payload is never replaced.
+          # Relabel the verified boot files as 1.1.99 for a repeatable downgrade refusal check
+          # that does not depend on the latest upstream release.
           bash appium-tests/scripts/make-relabelled-payload.sh \
             .vendroid-cache/ventoy-1.1.18-linux.tar.gz 1.1.18 1.1.99 .vendroid-cache/ventoy-1.1.99-linux.tar.gz
           # Test-only Linux ISO for the Ventoy Linux-hook boot; never packaged.
