@@ -1,11 +1,45 @@
 """Replay delayed USB dialogs without allowing an unconfirmed permission grant."""
 
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from selenium.common import StaleElementReferenceException, TimeoutException
 
 from vendroid import actions, utils
+
+
+class ConfirmationScrollTest(unittest.TestCase):
+    def test_connected_reader_diagnostics_survive_a_failed_screenshot(self):
+        driver = Mock(page_source="<reader/>")
+        driver.save_screenshot.side_effect = OSError("capture stopped")
+        with tempfile.TemporaryDirectory() as temporary:
+            utils.capture_failure_screen(driver, temporary, "card-reader-connected")
+            screen = Path(temporary) / "failure-screens/card-reader-connected.xml"
+            self.assertEqual("<reader/>", screen.read_text(encoding="utf-8"))
+            driver.save_screenshot.assert_called_once_with(str(screen.with_suffix(".png")))
+
+    def test_visible_control_needs_no_scroll(self):
+        driver = Mock()
+        button = Mock()
+        driver.find_elements.return_value = [button]
+        self.assertIs(button, actions.reveal_confirmation_control(driver, "ventoyClearButton", direction="up"))
+        driver.execute_script.assert_not_called()
+
+    def test_last_swipe_reveals_the_control_even_when_no_more_scrolling_is_possible(self):
+        for tag, direction in (("ventoyLunSelectorButton", "down"), ("ventoyAdvancedOptionsButton", "up")):
+            with self.subTest(tag=tag):
+                driver = Mock()
+                button = Mock()
+                driver.find_elements.side_effect = [[], [button]]
+                driver.execute_script.return_value = False
+                with patch.object(actions, "wait_for_element", return_value=Mock(id="content")):
+                    self.assertIs(button, actions.reveal_confirmation_control(driver, tag, direction=direction))
+                driver.execute_script.assert_called_once_with(
+                    "mobile: scrollGesture", {"elementId": "content", "direction": direction, "percent": 0.65},
+                )
+                driver.find_elements.assert_called_with("xpath", f'//*[@resource-id="{tag}"]')
 
 
 class PermissionTrace:

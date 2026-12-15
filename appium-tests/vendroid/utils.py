@@ -22,6 +22,20 @@ def execute_script(driver: appium.webdriver.Remote, script: str, *args: Any) -> 
     return driver.execute_script(script, *args)
 
 
+def capture_failure_screen(driver, evidence_dir, name):
+    destination = Path(evidence_dir) / "failure-screens"
+    for suffix, capture in (
+        ("xml", lambda path: path.write_text(driver.page_source, encoding="utf-8")),
+        ("png", lambda path: driver.save_screenshot(str(path))),
+    ):
+        try:
+            destination.mkdir(parents=True, exist_ok=True)
+            capture(destination / f"{name}.{suffix}")
+        except Exception as error:
+            # Diagnostics must not replace the original test failure.
+            print(f"Could not capture failure {suffix}: {error}")
+
+
 def get_wait(driver: appium.webdriver.Remote, timeout: float = 3) -> WebDriverWait:
     """
 

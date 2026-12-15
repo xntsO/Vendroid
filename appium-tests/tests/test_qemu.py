@@ -26,7 +26,7 @@ from vendroid.firmware_validation import (
 )
 from vendroid.service_recording import ServiceRecording
 from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, configured_profile, configured_version
-from vendroid.utils import get_wait, used, wait_for_element
+from vendroid.utils import capture_failure_screen, get_wait, used, wait_for_element
 
 used(appium_service)
 
@@ -422,22 +422,11 @@ def install_with_profile(driver, profile, label):
     app.wait_for_success(driver, timeout=240)
 
 
-def reveal_confirmation_control(driver, tag):
-    # In portrait the slot chooser is below the source card. In landscape it
-    # can already be visible next to it, with no scrollable container.
-    if not any(row.is_displayed() for row in driver.find_elements("xpath", f'//*[@resource-id="{tag}"]')):
-        driver.find_element(
-            "-android uiautomator",
-            'new UiScrollable(new UiSelector().scrollable(true))'
-            f'.scrollIntoView(new UiSelector().resourceId("{tag}"))',
-        )
-
-
 def selected_reader_lun(driver):
     # A slot appears as soon as discovery finishes. Wait for its scan to
     # enable the footer before opening the menu or starting an installation.
     wait_for_element(driver, '//*[@resource-id="writeImageButton" and @enabled="true"]', timeout=30)
-    reveal_confirmation_control(driver, "ventoyLunSelectorButton")
+    app.reveal_confirmation_control(driver, "ventoyLunSelectorButton", direction="down")
     label = get_wait(driver, 15).until(lambda d: d.find_element(
         "xpath", '//*[@resource-id="ventoyLunSelectorButton"]/descendant-or-self::*[starts-with(@text,"Slot ")]',
     ).get_attribute("text"))
@@ -502,7 +491,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         report["offered_luns"], report["selected_lun"] = select_reader_card(driver, 2, evidence=evidence)
         driver.save_screenshot(str(evidence / "card-reader-selected.png"))
         save()
-        reveal_confirmation_control(driver, "ventoyAdvancedOptionsButton")
+        app.reveal_confirmation_control(driver, "ventoyAdvancedOptionsButton", direction="up")
         install_with_profile(driver, profile, "SLOT3")
 
         # Reopen the same reader, identify the installed card in the destructive
@@ -511,8 +500,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         assert selected_reader_lun(driver) == report["initial_lun"]
         _, selected = select_reader_card(driver, 2)
         label = wait_for_element(driver, '//*[@resource-id="ventoyConfirmationSlot"]').get_attribute("text")
-        reveal_confirmation_control(driver, "ventoyClearButton")
-        wait_for_element(driver, '//*[@resource-id="ventoyClearButton"]', timeout=15).click()
+        app.reveal_confirmation_control(driver, "ventoyClearButton", direction="up").click()
         warning = wait_for_element(driver, '//*[@resource-id="ventoyClearWarning"]', timeout=15)
         assert label in warning.get_attribute("text")
         driver.save_screenshot(str(evidence / "card-reader-clear.png"))
@@ -520,6 +508,10 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         get_wait(driver, 15).until_not(lambda d: d.find_elements("xpath", '//*[@resource-id="ventoyClearWarning"]'))
         assert selected_reader_lun(driver) == selected
         report["cancelled_clear_lun"] = selected
+    except Exception:
+        # Disconnecting the reader closes the confirmation screen before pytest's normal capture.
+        capture_failure_screen(driver, evidence, "card-reader-connected")
+        raise
     finally:
         qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
         for lun, path in cards.items():
