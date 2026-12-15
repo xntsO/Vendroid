@@ -145,7 +145,8 @@ Beta and stable are the same app, so the beta replaces a stable installation.
 
 1. Connect the USB drive and open Vendroid.
 2. Tap **Install Ventoy**, pick the drive and tap **Grant access**. If multiple cards are
-   available, choose the slot after the scan and check its capacity.
+   available, choose a slot after the scan. Check the slot number and capacity in the
+   warning before you confirm.
 3. Check the drive name and partition style. Open **Advanced options** for the label,
    cluster size, reserved space, transfer size or Secure Boot support (beta).
 4. Tap **Install**. Vendroid asks you to lay the phone flat so the plug does not move.
@@ -160,6 +161,9 @@ Ventoy, use **Force install** only if you intend to erase it.
 ## Limitations
 
 - **USB drives only.** The phone's built-in SD card slot is not supported.
+- **Leave the card in its slot.** Vendroid checks the slot, capacity and a sample of the
+  card's contents. Two cards can look identical, especially if both are blank. If the
+  selected slot disappears, reinsert the card or choose another slot and check it again.
 - **MBR is recommended.** Stable supports both MBR and GPT up to 2 TiB.
   Larger drives require GPT and the beta.
 - **512-byte sectors only.** Drives that report another logical sector size are refused.
@@ -182,8 +186,8 @@ No. Vendroid only needs the USB permission that Android asks you to grant.
 
 **Can I use an SD card?**
 Yes, with a compatible USB reader. In 0.3.0, use **Card reader slot** to choose between
-inserted cards. Check the capacity before you confirm. The phone's built-in slot is
-unsupported. Whether a computer can boot from a particular reader depends on its firmware.
+inserted cards. When in doubt, connect the reader with only the intended card inserted.
+Whether a computer can boot from a particular reader depends on its firmware.
 
 **Will I lose my files?**
 A fresh install or **Clear Ventoy** erases your files. Neither securely overwrites every
