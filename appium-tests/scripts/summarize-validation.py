@@ -234,9 +234,10 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
             secure_result = "Not scheduled"
             commit = None
             try:
-                commit = (directory / "commit.txt").read_text(encoding="utf-8").strip()
-                if not re.fullmatch(r"[0-9a-f]{40}", commit) or (expected_commit and commit != expected_commit):
+                recorded = (directory / "commit.txt").read_text(encoding="utf-8").strip()
+                if not re.fullmatch(r"[0-9a-f]{40}", recorded) or (expected_commit and recorded != expected_commit):
                     raise ValueError("Evidence belongs to another revision")
+                commit = recorded
                 commits.add(commit)
                 report = read_report(evidence / "lifecycle.json")
                 lifecycle_ok = lifecycle_passed(report, profile, controller, commit, base_version, evidence)
