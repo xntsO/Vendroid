@@ -290,6 +290,19 @@ class ValidationSummaryTest(unittest.TestCase):
         (directory / "commit.txt").write_text("b" * 40 + "\n")
         self.assertFalse(self.result()[1])
 
+    def test_an_entire_artifact_from_another_revision_cannot_show_passing_storage_checks(self):
+        directory = self.path("lifecycle.json").parent.parent
+        (directory / "commit.txt").write_text("b" * 40 + "\n")
+        for path in (directory / "validation").glob("*.json"):
+            report = json.loads(path.read_text())
+            report["commit"] = "b" * 40
+            self.write(path, report)
+        text, passed = self.result()
+        self.assertFalse(passed)
+        row = next(line for line in text.splitlines() if line.startswith("| gpt-candidate | GPT | xhci |"))
+        self.assertNotIn("Pass", row)
+        self.assertEqual(5, row.count("FAIL / incomplete"))
+
     def test_missing_large_drive_result_blocks_validation(self):
         self.path("large-drive.json").unlink()
         self.assertFalse(self.result()[1])
