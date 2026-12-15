@@ -71,7 +71,7 @@ Every APK and Play bundle must also pass `scripts/licenses/verify_apk.py`. It re
 
 ## Read the result
 
-Download the workflow artifacts before their 30-day retention expires. Check APKs, unit and lint reports, JUnit, package metadata, hashes, and the tested commit. In each of the six `qemu-diagnostics-<channel>-<controller>` artifacts, check `commit.txt`, the package and partition style in `validation/lifecycle.json`, and the boot logs. For xHCI also review `large-drive.json`, `clear-ventoy.json`, `card-reader.json`, `secure-boot.json`, and `secure-boot-policy.json` under `validation/`.
+GitHub keeps build reports and USB evidence for 30 days. Download `vendroid-third-party-source` within five days for a branch or PR run, or 30 days for a tag run. Check APKs, unit and lint reports, JUnit, package metadata, hashes, and the tested commit. In each of the six `qemu-diagnostics-<channel>-<controller>` artifacts, check `commit.txt`, the package and partition style in `validation/lifecycle.json`, and the boot logs. For xHCI also review `large-drive.json`, `clear-ventoy.json`, `card-reader.json`, `secure-boot.json`, and `secure-boot-policy.json` under `validation/`.
 
 A missing final `passed: true`, a missing expected report, or a failure in the workflow or JUnit blocks a pass. Earlier successful checkpoints do not override a later failure. An ordinary PR skips signed distribution. An explicitly requested signed-candidate job must pass.
 
