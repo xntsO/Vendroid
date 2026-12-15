@@ -264,10 +264,12 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         forceInstall: Boolean = false,
         bundledVentoyVersion: String? = null,
     ) = _state.update {
-        it.copy(
+        ConfirmOperationActivityState(
+            dynamicColors = it.dynamicColors,
+            themeMode = it.themeMode,
+            ventoyScanGeneration = it.ventoyScanGeneration + 1,
             openedImage = openedImage,
             selectedDevice = selectedDevice,
-            hasUsbPermission = false,
             operation = operation,
             forceInstall = forceInstall,
             ventoyOptions = VentoyJobOptions(forceInstall = forceInstall),
@@ -290,8 +292,10 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
         _state.update { it.copy(ventoyDriveState = VentoyDriveState.Scanning, scanError = null) }
     }
 
-    fun setVentoyAvailableLuns(availableLuns: List<VentoyLogicalUnit>) {
-        _state.update { it.copy(availableLuns = availableLuns) }
+    fun setVentoyAvailableLuns(request: VentoyScanRequest, availableLuns: List<VentoyLogicalUnit>) {
+        _state.update {
+            if (it.ventoyScanRequest == request) it.copy(availableLuns = availableLuns) else it
+        }
     }
 
     fun setVentoyScanResult(
@@ -420,6 +424,14 @@ class ConfirmOperationActivityViewModel : ViewModel(), SettingChangeListener,
             if (it.selectedLun == lun) return@update it
             it.copy(
                 selectedLun = lun,
+                // Never show the previous card's status while scanning a different slot.
+                installedVentoyVersion = null,
+                installedSecureBootEnabled = null,
+                scannedDiskSizeBytes = 0,
+                reservedSpaceBytes = 0,
+                hasRecognizedVentoy = false,
+                hasAnyPartition = false,
+                canRepairVentoyMetadata = false,
                 ventoyDriveState = VentoyDriveState.AwaitingPermission,
                 ventoyScanGeneration = it.ventoyScanGeneration + 1,
                 scanError = null,

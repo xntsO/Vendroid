@@ -121,7 +121,6 @@ import io.github.xntso.vendroid.ui.composables.MainView
 import io.github.xntso.vendroid.ui.composables.ScreenSizeLayoutSelector
 import io.github.xntso.vendroid.ui.composables.appiumTag
 import io.github.xntso.vendroid.utils.broadcastReceiver
-import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.base.VendroidException
 import io.github.xntso.vendroid.utils.ktexts.formatID
 import io.github.xntso.vendroid.utils.ktexts.getFileName
@@ -548,17 +547,10 @@ class ConfirmOperationActivity : ActivityBase() {
                                 blockSize = driver.blockSize,
                             )
                         }
-                    if (availableLuns.isEmpty()) {
-                        throw NoMediaInsertedException()
-                    }
                     // Publish discovered slots before reading the selected card so a bad card in
                     // slot 0 never hides healthy cards in other slots.
-                    if (mViewModel.state.value.ventoyScanRequest == request) {
-                        mViewModel.setVentoyAvailableLuns(availableLuns)
-                    }
-                    val chosenLun = request.preferredLun
-                        ?.takeIf { openedDevice.blockDevices.containsKey(it) }
-                        ?: availableLuns.first().lun
+                    mViewModel.setVentoyAvailableLuns(request, availableLuns)
+                    val chosenLun = request.resolveLun(availableLuns)
                     val blockDevice = openedDevice.blockDevices.getValue(chosenLun)
                     val rawDevice = BlockDeviceRawBlockDevice(blockDevice)
                     val scanner = VentoyDiskScanner()
@@ -587,16 +579,17 @@ private fun VentoyLogicalUnitSelector(
     onSelectLun: (Int) -> Unit,
 ) {
     if (availableLuns.isEmpty()) return
-    if (availableLuns.size == 1) {
-        val slot = availableLuns.first()
-        if (slot.lun > 0) {
+    val activeSlot = availableLuns.selectedSlot(selectedLun)
+    // If the chosen card disappeared, even a single remaining card needs an explicit selection.
+    if (availableLuns.size == 1 && activeSlot != null) {
+        if (activeSlot.lun > 0) {
             Text(
                 modifier = Modifier.appiumTag("ventoySelectedLunLabel"),
                 text = stringResource(
                     R.string.card_reader_single_slot_label,
-                    slot.lun + 1,
-                    slot.lun,
-                    slot.sizeBytes.toHRSize(),
+                    activeSlot.lun + 1,
+                    activeSlot.lun,
+                    activeSlot.sizeBytes.toHRSize(),
                 ),
                 style = MaterialTheme.typography.labelMedium,
             )
@@ -604,7 +597,6 @@ private fun VentoyLogicalUnitSelector(
         return
     }
     var expanded by remember { mutableStateOf(false) }
-    val activeSlot = availableLuns.firstOrNull { it.lun == selectedLun } ?: availableLuns.first()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = stringResource(R.string.card_reader_slot_title),
@@ -616,13 +608,17 @@ private fun VentoyLogicalUnitSelector(
                 modifier = Modifier.appiumTag("ventoyLunSelectorButton"),
                 onClick = { expanded = true },
             ) {
-                Text(
-                    text = stringResource(
-                        R.string.card_reader_slot_label,
-                        activeSlot.lun + 1,
-                        activeSlot.sizeBytes.toHRSize(),
-                    ),
-                )
+                if (activeSlot == null) {
+                    Text(stringResource(R.string.choose_card_reader_slot))
+                } else {
+                    Text(
+                        stringResource(
+                            R.string.card_reader_slot_label,
+                            activeSlot.lun + 1,
+                            activeSlot.sizeBytes.toHRSize(),
+                        ),
+                    )
+                }
             }
             DropdownMenu(
                 expanded = expanded,

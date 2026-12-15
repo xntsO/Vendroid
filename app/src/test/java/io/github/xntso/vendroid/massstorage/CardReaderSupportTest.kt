@@ -299,7 +299,7 @@ class CardReaderSupportTest {
             VentoyLogicalUnit(lun = 1, sizeBytes = 32L * 1024 * 1024 * 1024, blockSize = 512),
         )
         viewModel.setVentoyScanning()
-        viewModel.setVentoyAvailableLuns(luns)
+        viewModel.setVentoyAvailableLuns(requireNotNull(requestBefore), luns)
         // Publishing discovered slots must not alter the active scan request mid-flight.
         assertEquals(requestBefore, viewModel.state.value.ventoyScanRequest)
 

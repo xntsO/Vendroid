@@ -1,6 +1,8 @@
 package io.github.xntso.vendroid.ui
 
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.ventoy.VentoyDiskInfo
 import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
 import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
@@ -12,7 +14,16 @@ data class VentoyScanRequest(
     val device: UsbMassStorageDeviceDescriptor,
     val generation: Int,
     val preferredLun: Int? = null,
-)
+) {
+    internal fun resolveLun(slots: List<VentoyLogicalUnit>): Int {
+        if (slots.isEmpty()) throw NoMediaInsertedException()
+        return slots.selectedSlot(preferredLun)?.lun ?: throw MediaChangedException()
+    }
+}
+
+// Only the first scan may choose a default. A disappearing selection must not retarget a write.
+internal fun List<VentoyLogicalUnit>.selectedSlot(lun: Int?): VentoyLogicalUnit? =
+    if (lun == null) firstOrNull() else firstOrNull { it.lun == lun }
 
 internal data class VentoyDriveScanResult(
     val diskInfo: VentoyDiskInfo?,
