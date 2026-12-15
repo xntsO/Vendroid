@@ -3,7 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from selenium.common import StaleElementReferenceException, TimeoutException
 from selenium.common.exceptions import WebDriverException
@@ -27,6 +27,33 @@ class AndroidSessionTest(unittest.TestCase):
                     utils.start_android_session(options=Mock(), client_config=Mock())
                 self.assertIs(error, raised.exception)
                 self.assertEqual(attempts, start.call_count)
+
+
+class CaptureSettingsTest(unittest.TestCase):
+    def test_restore_both_explicit_and_unset_indicators(self):
+        driver = Mock()
+        saved = {}
+        with patch.object(utils, "run_adb_command", side_effect=[
+            {"stdout": "1\n"}, {}, {"stdout": "null\n"}, {}, {}, {},
+        ]) as command:
+            utils.hide_touch_indicators(driver, saved)
+            self.assertEqual({"pointer_location": "1", "show_touches": "null"}, saved)
+            self.assertEqual([], utils.restore_touch_indicators(driver, saved))
+        self.assertEqual(command.call_args_list, [
+            call(driver, "settings", "get", "system", "pointer_location"),
+            call(driver, "settings", "put", "system", "pointer_location", "0"),
+            call(driver, "settings", "get", "system", "show_touches"),
+            call(driver, "settings", "put", "system", "show_touches", "0"),
+            call(driver, "settings", "put", "system", "pointer_location", "1"),
+            call(driver, "settings", "delete", "system", "show_touches"),
+        ])
+
+    def test_one_failed_restore_does_not_skip_the_other_setting(self):
+        saved = {"pointer_location": "1", "show_touches": "0"}
+        with patch.object(utils, "run_adb_command", side_effect=[OSError(), {}]) as command:
+            errors = utils.restore_touch_indicators(Mock(), saved)
+        self.assertEqual(errors, ["pointer_location restore failed: OSError"])
+        self.assertEqual(command.call_count, 2)
 
 
 class ConfirmationScrollTest(unittest.TestCase):

@@ -115,6 +115,26 @@ def run_adb_command(
     return result
 
 
+def hide_touch_indicators(driver, originals):
+    """Save each setting before changing it so even a partial setup can be restored."""
+    for name in ("pointer_location", "show_touches"):
+        originals[name] = run_adb_command(driver, "settings", "get", "system", name)["stdout"].strip()
+        run_adb_command(driver, "settings", "put", "system", name, "0")
+
+
+def restore_touch_indicators(driver, originals):
+    errors = []
+    for name, value in originals.items():
+        try:
+            if value == "null":
+                run_adb_command(driver, "settings", "delete", "system", name)
+            else:
+                run_adb_command(driver, "settings", "put", "system", name, value)
+        except Exception as error:
+            errors.append(f"{name} restore failed: {type(error).__name__}")
+    return errors
+
+
 # threadtime format: "MM-DD HH:MM:SS.mmm  PID  TID LEVEL TAG: msg"
 _LOGCAT_PID = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+\S")
 
