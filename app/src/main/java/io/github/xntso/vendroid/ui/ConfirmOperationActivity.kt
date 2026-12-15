@@ -1069,7 +1069,7 @@ fun ConfirmationView(
                         )
                         Text(
                             text = stringResource(
-                                if (isUpdate) R.string.updating_ventoy_preserves_files
+                                if (isUpdate) R.string.ventoy_maintenance_warning
                                 else R.string.writing_the_image_will_erase
                             ), style = MaterialTheme.typography.labelMedium,
                             color = if (isUpdate) {
