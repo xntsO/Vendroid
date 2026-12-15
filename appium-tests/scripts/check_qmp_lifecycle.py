@@ -45,16 +45,25 @@ def main():
                         output.write(b"Read-only SD fixture\n")
                         output.truncate(4 * 1024 * 1024)
                     ro_before = hashlib.sha256(readonly_disk.read_bytes()).hexdigest()
-                    for _ in range(5):
+                    slots = [
+                        {"lun": 0, "driver": "scsi-cd"},
+                        {"lun": 1, "file": disk},
+                        {"lun": 2, "file": readonly_disk, "read_only": True},
+                    ]
+                    # Fail after creating both image nodes. The same reader,
+                    # IDs and files must be reusable immediately afterwards.
+                    try:
                         controller.add_managed_usb_card_reader(
-                            "card-reader",
-                            bus="xhci.0",
-                            slots=[
-                                {"lun": 0, "driver": "scsi-cd", "file": None},
-                                {"lun": 1, "driver": "scsi-hd", "file": disk},
-                                {"lun": 2, "driver": "scsi-hd", "file": readonly_disk, "read_only": True},
-                            ],
+                            "card-reader", bus="xhci.0",
+                            slots=[*slots, {"lun": 3, "file": root / "missing-card.img"}],
                         )
+                    except Exception as error:
+                        if "missing-card.img" not in str(error):
+                            raise
+                    else:
+                        raise AssertionError("QEMU accepted a missing slot image")
+                    for _ in range(5):
+                        controller.add_managed_usb_card_reader("card-reader", bus="xhci.0", slots=slots)
                         controller.detach_usb_card_reader("card-reader", luns_with_media=[1, 2])
                     assert hashlib.sha256(readonly_disk.read_bytes()).hexdigest() == ro_before
                 assert hashlib.sha256(disk.read_bytes()).hexdigest() == before

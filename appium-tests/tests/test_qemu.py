@@ -25,8 +25,8 @@ from vendroid.firmware_validation import (
     secure_boot_required, validate_secure_boot, verify_firmware_boot, verify_linux_boot,
 )
 from vendroid.service_recording import ServiceRecording
-from vendroid.validation_profiles import LARGE_DRIVE_BYTES, configured_profile, configured_version
-from vendroid.utils import used, wait_for_element
+from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, configured_profile, configured_version
+from vendroid.utils import get_wait, used, wait_for_element
 
 used(appium_service)
 
@@ -109,27 +109,32 @@ class ValidationDrive:
 
 
 @pytest.fixture
-def validation_drive(qemu, request):
+def validation_bus(qemu):
+    """Replace the VM's original stick with exactly one test device at a time."""
     original = qemu.get_block_device(Config.QEMU_USB_DEV_ID)["inserted"]["image"]
     qemu.detach_usb_drive(Config.QEMU_USB_DEV_ID)
     try:
-        with tempfile.TemporaryDirectory(prefix="vendroid-validation-") as directory:
-            path = Path(directory) / "usb.img"
-            bus = os.environ.get("VENDROID_TEST_USB_BUS", "uhci.0")
-            # The Linux boot copies a 370 MB ISO to the data partition; the sparse image stays cheap.
-            default_size = (1024 if linux_boot_required(bus) else 256) * 1024 * 1024
-            with path.open("wb") as image:
-                image.truncate(getattr(request, "param", default_size))
-            drive = ValidationDrive(qemu, path, "validation-usb", bus)
-            try:
-                drive.attach()
-                yield drive
-            finally:
-                drive.detach()
+        yield os.environ.get("VENDROID_TEST_USB_BUS", "uhci.0")
     finally:
         qemu.add_usb_drive(Config.QEMU_USB_DEV_ID, bus=Config.QEMU_USB_BUS,
                            file=original["filename"], format=original["format"])
         sleep(3)
+
+
+@pytest.fixture
+def validation_drive(qemu, request, validation_bus):
+    with tempfile.TemporaryDirectory(prefix="vendroid-validation-") as directory:
+        path = Path(directory) / "usb.img"
+        # The Linux boot copies a 370 MB ISO to the data partition; the sparse image stays cheap.
+        default_size = (1024 if linux_boot_required(validation_bus) else 256) * 1024 * 1024
+        with path.open("wb") as image:
+            image.truncate(getattr(request, "param", default_size))
+        drive = ValidationDrive(qemu, path, "validation-usb", validation_bus)
+        try:
+            drive.attach()
+            yield drive
+        finally:
+            drive.detach()
 
 
 def restart_and_scan(driver):
@@ -415,6 +420,93 @@ def install_with_profile(driver, profile, label):
     app.confirm_write_image(driver)
     app.skip_lay_flat_sheet(driver)
     app.wait_for_success(driver, timeout=240)
+
+
+def reveal_confirmation_control(driver, tag):
+    # In portrait the slot chooser is below the source card. In landscape it
+    # can already be visible next to it, with no scrollable container.
+    if not any(row.is_displayed() for row in driver.find_elements("xpath", f'//*[@resource-id="{tag}"]')):
+        driver.find_element(
+            "-android uiautomator",
+            'new UiScrollable(new UiSelector().scrollable(true))'
+            f'.scrollIntoView(new UiSelector().resourceId("{tag}"))',
+        )
+
+
+def selected_reader_lun(driver):
+    # A slot appears as soon as discovery finishes. Wait for its scan to
+    # enable the footer before opening the menu or starting an installation.
+    wait_for_element(driver, '//*[@resource-id="writeImageButton" and @enabled="true"]', timeout=30)
+    reveal_confirmation_control(driver, "ventoyLunSelectorButton")
+    label = get_wait(driver, 15).until(lambda d: d.find_element(
+        "xpath", '//*[@resource-id="ventoyLunSelectorButton"]/descendant-or-self::*[starts-with(@text,"Slot ")]',
+    ).get_attribute("text"))
+    return int(label.split()[1]) - 1  # UI labels are one-based.
+
+
+@pytest.mark.qemu
+@pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
+                    reason="Multi-slot card reader runs once per channel on xHCI")
+def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus, tmp_path):
+    profile = configured_profile()
+    evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
+    evidence.mkdir(parents=True, exist_ok=True)
+    report = {**validation_identity(driver, profile), "usb_bus": validation_bus,
+              "layout": profile.layout, "cards": {}, "passed": False}
+
+    def save():
+        (evidence / "card-reader.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    # LUN 0 is an empty optical slot. Give the disks the same capacity but
+    # distinct contents. No mountable filesystems means Android's normal
+    # storage services have no filesystem metadata to update on bystanders.
+    slots = [{"lun": 0, "driver": "scsi-cd"}]
+    cards = {lun: tmp_path / f"card-{lun}.img" for lun in (1, 2, 3)}
+    for lun, path in cards.items():
+        with path.open("wb") as image:
+            image.truncate(CARD_BYTES)
+            for offset in (0, CARD_BYTES // 2, CARD_BYTES - 512):
+                image.seek(offset)
+                image.write(f"Vendroid card {lun}, offset {offset}\n".encode())
+        slots.append({"lun": lun, "file": path, "read_only": lun == 3})
+        report["cards"][str(lun)] = {"read_only": lun == 3, "before_sha256": file_digest(path)}
+    save()
+
+    qemu.add_managed_usb_card_reader("card-reader", bus=validation_bus, slots=slots)
+    try:
+        sleep(3)  # As for ValidationDrive, let Android enumerate the hotplugged device.
+        app.tap_install_ventoy(driver)
+        app.select_first_usb_device_if_multiple(driver)
+        app.grant_usb_permission(driver)
+        report["initial_lun"] = selected_reader_lun(driver)
+        assert report["initial_lun"] == 1
+        wait_for_element(driver, '//*[@resource-id="ventoyLunSelectorButton"]').click()
+        wait_for_element(driver, '//*[@resource-id="ventoyLunOption_3"]', timeout=15)
+        options = driver.find_elements("xpath", '//*[starts-with(@resource-id,"ventoyLunOption_")]')
+        report["offered_luns"] = sorted(int(row.get_attribute("resource-id").split("_")[-1]) for row in options)
+        driver.save_screenshot(str(evidence / "card-reader-slots.png"))
+        assert report["offered_luns"] == [1, 2, 3]
+        wait_for_element(driver, '//*[@resource-id="ventoyLunOption_2"]').click()
+        get_wait(driver, 15).until_not(lambda d: d.find_elements("xpath", '//*[@resource-id="ventoyLunOption_2"]'))
+        report["selected_lun"] = selected_reader_lun(driver)
+        assert report["selected_lun"] == 2
+        driver.save_screenshot(str(evidence / "card-reader-selected.png"))
+        save()
+        reveal_confirmation_control(driver, "ventoyAdvancedOptionsButton")
+        install_with_profile(driver, profile, "SLOT3")
+    finally:
+        qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
+        for lun, path in cards.items():
+            report["cards"][str(lun)]["after_sha256"] = file_digest(path)
+        save()
+
+    for lun, card in report["cards"].items():
+        changed = card["before_sha256"] != card["after_sha256"]
+        assert changed == (lun == "2"), f"Unexpected change status for card LUN {lun}: {changed}"
+    report["installed"] = inspect_image(cards[2], profile.layout, expected_secure_boot=True)
+    verify_ventoy_options(cards[2], "SLOT3", 1, 64 * 1024)
+    report["passed"] = True
+    save()
 
 
 def clear_ventoy(driver, mode_tag, expected_result):

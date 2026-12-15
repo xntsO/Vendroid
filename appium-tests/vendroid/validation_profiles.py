@@ -34,6 +34,7 @@ PROFILES = {
 }
 
 LARGE_DRIVE_BYTES = 3 * 1024**4
+CARD_BYTES = 256 * 1024**2
 
 
 def configured_version() -> str:

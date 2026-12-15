@@ -88,6 +88,18 @@ class ValidationSummaryTest(unittest.TestCase):
                     else:
                         large["blocked_without_writes"] = True
                     self.write(evidence / "large-drive.json", large)
+                    self.write(evidence / "card-reader.json", {
+                        **identity, "layout": profile.layout, "offered_luns": [1, 2, 3],
+                        "initial_lun": 1, "selected_lun": 2,
+                        "cards": {
+                            "1": {"read_only": False, "before_sha256": "a" * 64, "after_sha256": "a" * 64},
+                            "2": {"read_only": False, "before_sha256": "b" * 64, "after_sha256": "d" * 64},
+                            "3": {"read_only": True, "before_sha256": "c" * 64, "after_sha256": "c" * 64},
+                        },
+                        "installed": {"style": profile.layout, "size_bytes": summary.CARD_BYTES,
+                                      "exfat": {"label": "SLOT3", "cluster_size": 64 * 1024},
+                                      "secure_boot": {"state": "enabled"}},
+                    })
                     self.write(evidence / "clear-ventoy.json", {
                         **identity, "layout": profile.layout,
                         "installed": {"style": profile.layout},
@@ -171,10 +183,11 @@ class ValidationSummaryTest(unittest.TestCase):
         text, passed = self.result()
         self.assertTrue(passed)
         self.assertIn("| gpt-candidate | GPT | xhci | Pass | Pass: blocked without writes | "
-                      "Pass: exFAT and unallocated | Pass: MOK + beta gate |\n", text)
+                      "Pass: only Slot 3 changed | Pass: exFAT and unallocated | Pass: MOK + beta gate |\n", text)
         self.assertIn("| preview | GPT | xhci | Pass | Pass: Preview GPT | "
-                      "Pass: exFAT and unallocated | Pass: MOK + SB off/repair |\n", text)
-        self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | Not scheduled |\n", text)
+                      "Pass: only Slot 3 changed | Pass: exFAT and unallocated | Pass: MOK + SB off/repair |\n", text)
+        self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | "
+                      "Not scheduled | Not scheduled |\n", text)
 
     def test_missing_candidate_lifecycle_blocks_validation(self):
         self.path("lifecycle.json").unlink()
@@ -294,6 +307,46 @@ class ValidationSummaryTest(unittest.TestCase):
         report["simulated_large_drive"]["size_bytes"] = 256 * 1024**2
         self.write(path, report)
         self.assertFalse(self.result()[1])
+
+    def test_card_reader_evidence_required_on_xhci_in_every_channel(self):
+        for channel in summary.PROFILES:
+            with self.subTest(channel=channel):
+                self.assertFalse(self.path("card-reader.json", channel=channel, controller="uhci").exists())
+                path = self.path("card-reader.json", channel=channel)
+                original = path.read_bytes()
+                path.unlink()
+                text, passed = self.result()
+                self.assertFalse(passed)
+                self.assertIn("| Missing or incomplete | Pass: exFAT and unallocated |", text)
+                path.write_bytes(original)
+        self.assertTrue(self.result()[1])
+
+    def test_card_reader_requires_slot_switch_and_an_install_on_only_the_selected_card(self):
+        path = self.path("card-reader.json")
+        original = path.read_bytes()
+        for field, value in (
+            ("passed", False), ("commit", "b" * 40), ("usb_bus", "uhci.0"), ("layout", "mbr"),
+            ("offered_luns", [0, 1, 2, 3]), ("offered_luns", [1, 2]), ("initial_lun", True),
+            ("initial_lun", 2), ("selected_lun", 1), ("selected_lun", 3), ("cards.1", None),
+            ("cards.1.read_only", True), ("cards.3.read_only", False),
+            ("cards.1.after_sha256", "f" * 64), ("cards.3.after_sha256", "f" * 64),
+            ("cards.2.after_sha256", "b" * 64), ("cards.2.after_sha256", "a" * 64),
+            ("cards.2.before_sha256", "a" * 64), ("cards.2.after_sha256", "invalid"),
+            ("installed", None), ("installed.style", "mbr"), ("installed.size_bytes", 512),
+            ("installed.exfat.label", "SLOT2"), ("installed.exfat.cluster_size", 4096),
+            ("installed.secure_boot.state", "disabled"),
+        ):
+            with self.subTest(field=field, value=value):
+                report = json.loads(original)
+                target = report
+                *parents, name = field.split(".")
+                for key in parents:
+                    target = target[key]
+                target[name] = value
+                self.write(path, report)
+                self.assertFalse(self.result()[1])
+        path.write_bytes(original)
+        self.assertTrue(self.result()[1])
 
     def test_missing_clear_ventoy_result_blocks_validation(self):
         for channel in summary.PROFILES:
