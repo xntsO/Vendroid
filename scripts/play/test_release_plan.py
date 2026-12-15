@@ -1,5 +1,6 @@
 """GitHub release/dispatch routing tests; runs only in GitHub Actions."""
 
+from pathlib import Path
 import unittest
 
 from release_plan import ReleasePlanError, checked_in_version, resolve_plan
@@ -45,9 +46,21 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertFalse(plan.publish)
 
     def test_prerelease_tag_must_be_numbered_for_the_checked_in_version(self):
-        for tag in ("v0.2.0-beta", "v0.2.0-beta.0", "v0.2.0-rc.1", "v0.2.0-beta.1.1", "v0.3.0-beta.1"):
+        for tag in ("v0.2.0-beta", "v0.2.0-beta.0", "v0.2.0-rc.1", "v0.2.0-beta.1.1", "v0.3.0-beta.1",
+                    "v0.2.0-beta-1", "v0.2.0-betaX1", "v0.2.0-beta11"):
             with self.subTest(tag=tag), self.assertRaises(ReleasePlanError):
                 self.plan(self.release(prerelease=True, tag=tag))
+
+    def test_numbered_beta_for_current_app_version_uses_preview_artifacts(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/build.gradle.kts").read_text(encoding="utf-8")
+        code, version = checked_in_version(source)
+        tag = f"v{version}-beta.1"
+        plan = self.plan(self.release(prerelease=True, tag=tag), source=source, production=False)
+        self.assertEqual((code, tag[1:], "-beta.1"), (plan.version_code, plan.version_name, plan.beta_suffix))
+        self.assertEqual(("beta", "assembleFossPreview", "bundleFossPreview"),
+                         (plan.track, plan.apk_task, plan.bundle_task))
+        self.assertTrue(plan.publish)
 
     def test_stable_and_manual_plans_have_no_numbered_suffix(self):
         self.assertEqual("", self.plan(self.release()).outputs()["beta_suffix"])
