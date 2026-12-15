@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vendroid.firmware_validation import (
     BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
 )
-from vendroid.validation_profiles import LARGE_DRIVE_BYTES, PROFILES
+from vendroid.validation_profiles import LARGE_DRIVE_BYTES, PROFILES, configured_version
 
 
 COMMON_CHECKPOINTS = {
@@ -192,7 +192,7 @@ def secure_boot_policy_passed(report, profile, controller, commit, base_version,
 
 def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[str, bool]:
     expected_commit = expected_commit or os.environ.get("GITHUB_SHA")
-    base_version = base_version or os.environ.get("VENDROID_VERSION", "0.2.0")
+    base_version = base_version or configured_version()
     rows = ["# Vendroid automated validation", "",
             "| App | Layout | USB controller | Lifecycle and BIOS/UEFI boot | 3 TiB policy | Clear Ventoy "
             "| Enforced Secure Boot |",
@@ -263,9 +263,8 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                  "All results above use virtual disks and emulated firmware. Secure Boot runs only in QEMU's OVMF "
                  "with Microsoft keys and a pre-enrolled MokList, not vendor firmware or MokManager enrollment. They do "
                  "not establish physical USB, phone/tablet, or arbitrary OS compatibility. The optimized GPT candidate "
-                 "uses the stable "
-                 "package and still blocks drives above 2 TiB. Stable GPT remains disabled until the physical promotion "
-                 "check in docs/validation.md is recorded."])
+                 "uses the stable package and still blocks drives above 2 TiB. Enabling the Secure Boot toggle in "
+                 "stable requires enrollment and reboot checks on two real UEFI firmware implementations."])
     return "\n".join(rows) + "\n", passed
 
 

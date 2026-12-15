@@ -36,6 +36,11 @@ PROFILES = {
 LARGE_DRIVE_BYTES = 3 * 1024**4
 
 
+def configured_version() -> str:
+    # CI supplies the checked-in Gradle version. Standalone evidence checks use the same base.
+    return os.environ.get("VENDROID_VERSION", "0.3.0")
+
+
 def configured_profile() -> ValidationProfile:
     channel = os.environ.get("VENDROID_TEST_CHANNEL", "stable")
     try:
@@ -46,7 +51,7 @@ def configured_profile() -> ValidationProfile:
         "VENDROID_PACKAGE_NAME": profile.package,
         "VENDROID_APP_NAME": profile.app_name,
         "VENDROID_PARTITION_STYLE": profile.partition_style,
-        "VENDROID_EXPECTED_VERSION": profile.version(os.environ.get("VENDROID_VERSION", "0.2.0")),
+        "VENDROID_EXPECTED_VERSION": profile.version(configured_version()),
     }
     for name, value in expected.items():
         configured = os.environ.get(name, value)
