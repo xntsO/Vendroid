@@ -1,6 +1,6 @@
 # Release notes
 
-Each stable release has a file here named after its version, such as `0.2.0.md`. The tag workflow uses that file as the body of the draft GitHub release. Beta prereleases are written by hand and follow the same outline.
+The stable tag workflow uses the matching version file, such as [0.3.0.md](0.3.0.md), as the body of the draft GitHub release. For a numbered beta, copy the matching notes, such as [0.3.0-beta.1.md](0.3.0-beta.1.md), into the GitHub prerelease by hand. Check the testing claims against the [release evidence](../release-evidence/0.3.0.md) before publication.
 
 ## Outline
 

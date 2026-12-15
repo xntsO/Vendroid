@@ -3,8 +3,8 @@
 Vendroid uses the existing `foss` flavor and package `io.github.xntso.vendroid` on
 Google Play. Production and beta are tracks of the same app. The internal Gradle
 build type `preview` produces the optimized beta with version suffix `-beta`.
-Drives above 2 TiB remain a beta feature until their physical
-validation gates in [validation.md](validation.md) pass.
+Drives above 2 TiB and the switch to turn off Ventoy's Secure Boot support at
+install time stay in beta until each passes its own [hardware checks](validation.md#coverage-for-upcoming-releases).
 
 ## First listing
 
@@ -115,7 +115,7 @@ Only group owners can view members and their email addresses or post to the grou
 No testers were invited or added manually. Joining the group grants eligibility;
 testers must then opt in on Google Play using the same Google account.
 The opt-in URL is `https://play.google.com/apps/testing/io.github.xntso.vendroid`.
-The first `0.2.0-beta` is published on the closed track, and the website's
+The `0.2.0-beta` with code 38 was published on the closed track. The website's
 [beta section](https://vendroid.fhas.sa/#beta) links to both the group and this page.
 Group membership alone does not count toward
 the 12-testers-for-14-days requirement.
@@ -125,11 +125,11 @@ secrets and creates an artifact without contacting the publishing API. Manual
 `publish` uses the selected track and the same validation and upload checks. Select
 the source branch or tag using GitHub's normal workflow ref selector.
 
-Before this new workflow is registered on the default branch, the existing
-`Build and test` workflow can prepare the beta bundle on a pushed branch:
+The `Build and test` workflow can also prepare an unnumbered beta bundle from
+a pushed branch. For the default branch, run
 
 ```sh
-gh workflow run build-test-debug.yml --ref codex/google-play-publishing -f signed_play_bundle=true
+gh workflow run build-test-debug.yml --ref main -f signed_play_bundle=true
 ```
 
 It runs the full validation first, then uploads a signed beta APK and AAB with
@@ -141,8 +141,9 @@ publish the GitHub release explicitly. CI success alone is not physical evidence
 
 ## Release process
 
-All work lands on `main`. There is no long-lived preview branch. Stable and beta are
-build variants of the same code, separated by `IS_PREVIEW` and `GPT_ENABLED`.
+All work lands on `main`. There is no long-lived preview branch. Both variants
+support GPT. `IS_PREVIEW` controls access to drives over 2 TiB and
+`SECURE_BOOT_TOGGLE_ENABLED` controls the install switch.
 
 - Beta stays ahead of stable. No stable release ships from code that did not pass
   through beta. A feature moves to stable when its validation gate passes.
@@ -156,14 +157,14 @@ build variants of the same code, separated by `IS_PREVIEW` and `GPT_ENABLED`.
   cut from the stable tag. The fix takes a code above the current beta, so publish a
   new beta straight after it.
 
-Play shows its join option on the app listing only for open testing, and only once
-the app has an active production version. After the first stable release, configure
-open testing in the Console and set `VENDROID_PLAY_BETA_TRACK=beta`. Joining replaces
-the installed app with the beta, because both use one package.
-
-The website's direct APK card stays inactive until the first stable GitHub release.
-At that point it needs one edit and one site deployment to link to
-`releases/latest/download/vendroid.apk`. It then follows every later stable release.
+For the first 0.3.0 beta, review the checks and artifacts for the selected
+`main` commit. Use the [numbered beta notes](releases/0.3.0-beta.1.md) for the
+`v0.3.0-beta.1` GitHub prerelease. Publishing it triggers the Play workflow
+when publishing is enabled. Confirm the signed APK, checksum, source archives,
+and closed-track result. Record the actual build in the [0.3.0 evidence record](release-evidence/0.3.0.md).
+The Play workflow uploads the bundle and updates the track. The English listing
+and [code 40 changelog](../fastlane/metadata/android/en-US/changelogs/40.txt)
+are maintained separately for the Console.
 
 ## Ventoy payload updates
 
@@ -184,8 +185,8 @@ Ventoy 1.1.18 succeeded on 13 October 2026, including anonymous full-archive
 SHA-256 verification and manifest readback. The archive is 20,320,548 bytes and
 matches upstream SHA-256
 `d86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54`.
-The scheduled workflow still needs registration on the default branch and
-activation after CI validation. The owner explicitly authorized the separate
+The [scheduled sync runs on the default branch](https://github.com/xntsO/Vendroid/actions/runs/49450269407).
+The owner explicitly authorized the separate
 all-ages certification on 13 October 2026. It was saved for all six age groups,
 including children under 13; the optional Teacher Approved program was not joined.
 This records the owner's declaration, not an independent compliance finding.
@@ -209,7 +210,13 @@ built from `b888b78` after the slow-drive USB fixes, for the physical check. Cod
 unpublished signed `0.2.0-beta`, built from `07a16c2` with the Play workflow's prepare mode, for the
 owner's phone test before publishing. Code 38 went to the `0.2.0-beta` published to the closed
 track from `5392dd2`, bundle SHA-256 `c49bb6124c71cc4f276216b8ec4e2ce38574effca35df2bf5ab43dddf4826001`.
-Increment `defaultVersionCode` before distributing the next distinct version. CI reads
+Code 39 went to the [signed 0.2.0 stable APK](release-evidence/0.2.0.md)
+from `7bfd4d6`.
+
+Code 40 is planned for `0.3.0-beta.1`. If a different signed APK goes out first,
+record that distribution and give the numbered beta a fresh code. The stable
+0.3.0 release will also need a higher code than every distributed beta or candidate.
+Increment `defaultVersionCode` before distributing each distinct version. CI reads
 the code and version name directly from Gradle source. An explicit `VENDROID_VERSION_CODE`
 override must be at least the checked-in default and at most 2100000000.
 

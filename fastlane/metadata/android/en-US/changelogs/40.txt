@@ -1,0 +1,3 @@
+• Clear Ventoy to reuse a drive as one empty exFAT partition or leave it unallocated. Back up first. Both options erase your files.
+• Choose a card by slot and capacity in a USB reader. Vendroid skips empty slots and reports write protection or card changes.
+• See Ventoy's Secure Boot setting and keep it during updates and repairs. This beta also lets you turn support off during installation.

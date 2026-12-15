@@ -33,11 +33,12 @@ Install Ventoy once, copy ISO files onto the drive, and pick one from the Ventoy
 the computer starts.
 
 > [!WARNING]
-> Installing Ventoy erases the whole USB drive. Back it up first, and keep the drive
-> connected until Vendroid says it is done.
+> A fresh install and **Clear Ventoy** both erase the selected drive or card.
+> Back it up first. Keep it connected and leave the card in its slot until Vendroid finishes.
 
-**Status:** 0.2.0 is the current stable release. `main` is preparing the upcoming 0.3.0
-release (Clear Ventoy, Secure Boot controls, and USB SD card-reader improvements).
+**[0.2.0](https://github.com/xntsO/Vendroid/releases/tag/v0.2.0) is the current stable release.**
+This page describes `main`, which is preparing [0.3.0-beta.1](docs/releases/0.3.0-beta.1.md).
+Clear Ventoy, Secure Boot status and USB card slot selection are new in 0.3.0.
 
 ## Screenshots
 
@@ -54,13 +55,12 @@ in a portrait layout. See [docs/images](docs/images/README.md) for where they co
 ## Features
 
 - **Install Ventoy** on a USB drive with an exFAT data partition (MBR or GPT).
-- **Detect** an existing Ventoy drive and show its installed version and Secure Boot status.
+- **Detect** an existing Ventoy drive and show its version and Secure Boot status when available.
 - **Update** an older Ventoy drive. Only the boot parts are replaced, and your files and
-  Secure Boot state are kept.
+  detected Secure Boot setting are kept.
 - **Repair** a Ventoy drive that has the same version, again without touching your files.
-- **Clear Ventoy** from a recognized drive — either reformat the full drive as a single
-  exFAT partition or wipe it back to unallocated space — refusing unsupported or extra
-  partitions before writing anything.
+- **Clear Ventoy** from a recognized drive. Choose one empty exFAT partition or leave the
+  drive unallocated. Vendroid refuses to clear a drive with extra partitions.
 - **Refuse downgrades.** Vendroid will not replace a newer or unknown Ventoy version with
   its own.
 - **Works offline.** The official Ventoy 1.1.18 files are bundled and checked by SHA-256
@@ -71,9 +71,8 @@ in a portrait layout. See [docs/images](docs/images/README.md) for where they co
   or 32 to 256 KiB), unallocated space reserved at the end of the drive, smaller USB
   transfers for slower drives, and a Secure Boot toggle (Preview builds). Partitions are
   aligned to 4 KiB.
-- **USB card-reader safety.** Multi-slot USB card readers let you pick a specific slot
-  (LUN), skip empty slots, stop immediately on write-protected cards, and abort if a card
-  is swapped mid-operation.
+- **USB card readers.** Pick a card by slot and capacity. Vendroid skips empty slots and
+  stops when it detects write protection or a card change.
 - **Checks its own work.** Vendroid flushes the drive and reads back what it wrote before it
   reports success.
 - **No root.** Vendroid talks to the drive through Android's USB host API after you grant
@@ -100,11 +99,10 @@ that can open the drive.
 5. **Flush and verify.** Vendroid asks the drive to flush its cache, then reads the
    partition table and boot files back and compares them.
 
-Every change is tested in GitHub Actions on an Android virtual machine with virtual USB
-drives: install, reconnect, update, repair, Clear Ventoy (full-drive exFAT and unallocated),
-multi-slot USB card-reader checks, and booting test ISOs (including Alpine Linux) under
-BIOS, UEFI, and enforced OVMF Secure Boot (with MOK enrollment and negative controls). See
-the [validation guide](docs/validation.md).
+GitHub Actions uses Android and virtual USB drives to check installation, reconnection,
+update, repair, Clear Ventoy and card selection. Boot checks include Alpine Linux under
+BIOS and UEFI. A separate probe checks Secure Boot in emulated UEFI with a pre-enrolled
+key and verifies what happens without it. See the [validation guide](docs/validation.md).
 
 ## Download and install
 
@@ -146,38 +144,36 @@ Beta and stable are the same app, so the beta replaces a stable installation.
 ### Use it
 
 1. Connect the USB drive and open Vendroid.
-2. Tap **Install Ventoy**, pick the drive (and slot if using a multi-slot card reader), and
-   tap **Grant access**.
-3. Check the drive name. Open **Advanced options** if you want to change the partition
-   style, label, cluster size, reserved space, transfer size, or Secure Boot (Preview).
+2. Tap **Install Ventoy**, pick the drive and tap **Grant access**. If multiple cards are
+   available, choose the slot after the scan and check its capacity.
+3. Check the drive name and partition style. Open **Advanced options** for the label,
+   cluster size, reserved space, transfer size or Secure Boot support (beta).
 4. Tap **Install**. Vendroid asks you to lay the phone flat so the plug does not move.
    Wait for the success screen.
 5. Copy your ISO files to the drive, plug it into the computer, and boot from USB.
 
-If the drive already has partitions, Vendroid stops. Go back and choose **Force install**
-to erase it. If the drive already has Ventoy, the confirmation screen shows its version and
-Secure Boot status, offers **Update** or **Repair** while keeping your files and Secure Boot
-setting, and also lets you **Clear Ventoy** (to full-drive exFAT or unallocated space) after
-confirmation.
+If Vendroid detects Ventoy, choose **Update** or **Repair** when offered to keep your files.
+To remove Ventoy and all your files, tap **Clear Ventoy**, choose **Format as exFAT** or
+**Leave unallocated**, then confirm with **Erase drive**. For a partitioned drive without
+Ventoy, use **Force install** only if you intend to erase it.
 
 ## Limitations
 
 - **USB drives only.** The phone's built-in SD card slot is not supported.
-- **MBR is recommended.** GPT is available for drives up to 2 TiB.
-- **Drives larger than 2 TiB** need GPT, so they work only in the beta.
+- **MBR is recommended.** Stable supports both MBR and GPT up to 2 TiB.
+  Larger drives require GPT and the beta.
 - **512-byte sectors only.** Drives that report another logical sector size are refused.
 - **The data partition is exFAT.** FAT32, NTFS, and UDF are not available.
-- **Secure Boot toggle is Preview-only for now.** Stable installs always enable Secure Boot
-  (while preserving a disabled state on update or repair). Preview builds allow turning
-  Secure Boot off at install time. CI verifies Secure Boot in QEMU's OVMF with pre-enrolled
-  MOK keys, while real UEFI firmware checks on two physical machines are still required
-  before enabling the toggle in stable.
+- **Secure Boot support is on by default.** Only the 0.3.0 beta lets you turn it off during
+  installation. This changes Ventoy's files on the drive and leaves your computer's firmware
+  settings alone. Enrollment and reboot checks on two different real UEFI implementations
+  are required before the switch can move to stable.
 - **Installing erases the drive.** Keeping existing files during a fresh install is not
   available.
 - **No persistence, theme, or plugin setup,** and no way to use the phone itself as the
   boot drive.
-- **Limited hardware testing.** Releases are tested on virtual drives and one physical USB
-  drive. That does not prove every phone, drive, or computer works.
+- **Limited hardware testing.** See the [0.2.0 results](docs/release-evidence/0.2.0.md)
+  and [0.3.0 checklist](docs/release-evidence/0.3.0.md) for devices and remaining gaps.
 
 ## FAQ
 
@@ -185,15 +181,14 @@ confirmation.
 No. Vendroid only needs the USB permission that Android asks you to grant.
 
 **Can I use an SD card?**
-Yes, in a USB card reader. Multi-slot readers let you pick a specific slot, skip empty
-slots, stop safely on write-protected cards, and abort if the card is swapped. The phone's
-built-in SD slot does not work, because Android does not let apps write to it as a raw
-device.
+Yes, with a compatible USB reader. In 0.3.0, use **Card reader slot** to choose between
+inserted cards. Check the capacity before you confirm. The phone's built-in slot is
+unsupported. Whether a computer can boot from a particular reader depends on its firmware.
 
 **Will I lose my files?**
-A fresh install or **Clear Ventoy** erases the whole drive (Clear Ventoy asks for
-confirmation first). **Update** and **Repair** keep your files, but back up anything you
-cannot replace first.
+A fresh install or **Clear Ventoy** erases your files. Neither securely overwrites every
+sector. **Update** and **Repair** keep your files, but back up anything you cannot replace
+first.
 
 **How do I get ISO files onto the drive?**
 Copy them with a computer, or with a file manager on your phone that can open exFAT USB
@@ -283,8 +278,8 @@ Third-party components keep their own licenses.
   [`v1.1.18`](https://github.com/ventoy/Ventoy/tree/v1.1.18), commit
   [`6116894ab8abdf3ef8d43411a6732d34ee19214e`](https://github.com/ventoy/Ventoy/commit/6116894ab8abdf3ef8d43411a6732d34ee19214e).
   Its license texts are in [`third_party/ventoy/License`](third_party/ventoy/License) and in
-  the app. Every [Vendroid release](https://github.com/xntsO/Vendroid/releases) carries a
-  copy of that source and of the BusyBox source. [Licensing](docs/licensing.md) has the details.
+  the app. [Vendroid releases](https://github.com/xntsO/Vendroid/releases) from 0.2.0 stable
+  onward include that source and the BusyBox source. [Licensing](docs/licensing.md) has the details.
 - Vendroid is a modified version of [EtchDroid](https://github.com/EtchDroid/EtchDroid),
   © Davide Depau and contributors, GPLv3. It was derived from EtchDroid commit
   [`e2eda57136d4`](https://github.com/EtchDroid/EtchDroid/tree/e2eda57136d46fd3c465dee2e5ab31cdcb019a6e)
