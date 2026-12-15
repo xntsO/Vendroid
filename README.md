@@ -45,12 +45,11 @@ Clear Ventoy, Secure Boot status and USB card slot selection are new in 0.3.0.
 <p align="center">
   <a href="docs/images/home.png"><img src="docs/images/home.png" width="32%" alt="Home screen with the Install Ventoy button"></a>
   <a href="docs/images/install-confirmation.png"><img src="docs/images/install-confirmation.png" width="32%" alt="Confirmation screen with the Ventoy version, the chosen options, and the erase warning"></a>
-  <a href="docs/images/install-options.png"><img src="docs/images/install-options.png" width="32%" alt="Advanced options: partition style, volume label, cluster size, reserved space"></a>
+  <a href="docs/images/install-options.png"><img src="docs/images/install-options.png" width="32%" alt="Advanced options including the beta Secure Boot switch"></a>
 </p>
 
-These are real screens from the 0.2.0 beta. The automated tests capture them on a
-tablet-sized Android virtual machine with a virtual USB drive. Phones show the same screens
-in a portrait layout. See [docs/images](docs/images/README.md) for where they come from.
+These screenshots show a 0.3.0 beta test build on a tablet-sized Android virtual machine.
+The Secure Boot switch is available in beta. See the [original captures and build details](docs/images/README.md).
 
 ## Features
 
@@ -145,8 +144,9 @@ Beta and stable are the same app, so the beta replaces a stable installation.
 
 1. Connect the USB drive and open Vendroid.
 2. Tap **Install Ventoy**, pick the drive and tap **Grant access**. If multiple cards are
-   available, choose a slot after the scan. Check the slot number and capacity in the
-   warning before you confirm.
+   available, [choose a slot](docs/images/card-reader-slots.png) after the scan. Check the
+   [slot number and capacity in the warning](docs/images/card-reader-selected.png) before
+   you confirm.
 3. Check the drive name and partition style. Open **Advanced options** for the label,
    cluster size, reserved space, transfer size or Secure Boot support (beta).
 4. Tap **Install**. Vendroid asks you to lay the phone flat so the plug does not move.

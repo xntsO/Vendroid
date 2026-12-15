@@ -4,28 +4,33 @@ These images are real app screens. Nothing here is a mock-up or an edited captur
 
 | File | Screen |
 | --- | --- |
-| `home.png` | Home screen. |
-| `install-confirmation.png` | Confirmation screen for a blank drive, before installing. |
-| `install-options.png` | Advanced options sheet. |
+| [Home](home.png) | Vendroid 0.3.0-beta on the test VM. |
+| [Install confirmation](install-confirmation.png) | A blank USB drive before installation. |
+| [Advanced options](install-options.png) | The beta Secure Boot switch and other install settings. |
+| [Card selection](card-reader-slots.png) | Three cards have the same capacity. The empty first slot is absent. |
+| [Selected card](card-reader-selected.png) | The picker and the erase warning both identify Slot 3. |
 
 ## Source
 
-The optional screenshot check in the `Build and test` workflow
-(`appium-tests/tests/test_store_screenshots.py`) captured them on the Bliss OS test virtual
-machine with a blank virtual USB drive. The display is 1280x800, so they show the tablet
-layout. No install was started.
+GitHub Actions [run 49575320588](https://github.com/xntsO/Vendroid/actions/runs/49575320588)
+tested [commit `22c43de`](https://github.com/xntsO/Vendroid/commit/22c43deb9562f3d3d19f00d636a42bfcfcfdeae1)
+on Bliss OS at 1280 × 800. The Preview test APK used package `io.github.xntso.vendroid`,
+version `0.3.0-beta` and code 40. All five images come from
+[`qemu-diagnostics-preview-xhci`](https://github.com/xntsO/Vendroid/actions/runs/49575320588/artifacts/16901990274).
 
-- Run: [42697286012](https://github.com/xntsO/Vendroid/actions/runs/42697286012)
-- Artifact: `qemu-diagnostics-preview-xhci`, folder `validation/store-screenshots/`
-- Build: beta (`0.2.0-beta`), package `io.github.xntso.vendroid`
-- Source: pull request 32 at `fb8e9282f2fa21008344d0e96b4da6082a1046b9`, tested as merge
-  commit `b9b5cc52e697c0305e11b0fce5c227e40c961821` on `main` at `0b47633`
+The [screenshot test](../../appium-tests/tests/test_store_screenshots.py) saved the first
+three images in `validation/store-screenshots/` without starting an installation.
+The [USB reader test](../../appium-tests/tests/test_qemu.py) saved the two card views
+in `validation/` before installing to Slot 3. Both neighboring images kept their original
+hashes. See the [test record](../release-evidence/0.3.0.md#branch-verification).
 
 | File | SHA-256 |
 | --- | --- |
-| `home.png` | `94428860575484c67b68ca61acecc616f79afb36f079bdfc72c494c6610e383b` |
-| `install-confirmation.png` | `2d78db84b8d9552dfc5b03470eed675358159780289a4ef2b65872a331e0e136` |
-| `install-options.png` | `9800e97cae8bca30ca3de6bc2a63e53d0c874d2248d7e6a2310ae62233f0c8b0` |
+| `home.png` | `8a80858c1e22d7be67a49517da812e341b415803f968780de8d3734ea3a648a5` |
+| `install-confirmation.png` | `c0ccdb663e455d7836b4a1c446c9054af9018fe5d135d929c3c3902037aebe9e` |
+| `install-options.png` | `8f9f2251ce406422fd68d825e529196147b704b1b139658b39a85be2e03cc265` |
+| `card-reader-slots.png` | `472cbfd71419553845691c3028966bcc2181116c1dfd0ce806d1638614a9b258` |
+| `card-reader-selected.png` | `fe0a24de253a55ec9dee71c6c015de33e2f24509c08dd5cf30262c45bcf6423e` |
 
 ## Updating them
 
