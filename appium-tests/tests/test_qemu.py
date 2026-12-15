@@ -6,7 +6,6 @@ import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
-from time import sleep
 
 import appium.webdriver
 import pytest
@@ -27,7 +26,8 @@ from vendroid.firmware_validation import (
 from vendroid.service_recording import ServiceRecording
 from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, configured_profile, configured_version
 from vendroid.utils import (
-    capture_failure_screen, get_wait, hide_touch_indicators, restore_touch_indicators, used, wait_for_element,
+    capture_failure_screen, get_wait, guest_usb_attachment, hide_touch_indicators, restore_touch_indicators,
+    used, wait_for_element,
 )
 
 used(appium_service)
@@ -95,14 +95,15 @@ def verify_ventoy_options(raw_blockdev: Path, label: str, reserved_mib: int, clu
 
 
 class ValidationDrive:
-    def __init__(self, qemu, path, device_id, bus):
+    def __init__(self, qemu, path, device_id, bus, guest_log):
         self.qemu, self.path, self.device_id, self.bus = qemu, path, device_id, bus
+        self.guest_log = guest_log
         self.attached = False
 
     def attach(self):
-        self.qemu.add_managed_usb_drive(self.device_id, bus=self.bus, file=self.path)
-        self.attached = True
-        sleep(3)
+        with guest_usb_attachment(self.guest_log):
+            self.qemu.add_managed_usb_drive(self.device_id, bus=self.bus, file=self.path)
+            self.attached = True
 
     def detach(self):
         if self.attached:
@@ -111,27 +112,33 @@ class ValidationDrive:
 
 
 @pytest.fixture
-def validation_bus(qemu):
+def guest_log(driver, request):
+    used(driver)  # Start capture before replacing the original stick, keep it live through teardown.
+    return Path(Config.LOGCAT_DIR) / f"{request.node.name}.log" if Config.LOGCAT_DIR else None
+
+
+@pytest.fixture
+def validation_bus(qemu, guest_log):
     """Replace the VM's original stick with exactly one test device at a time."""
     original = qemu.get_block_device(Config.QEMU_USB_DEV_ID)["inserted"]["image"]
     qemu.detach_usb_drive(Config.QEMU_USB_DEV_ID)
     try:
         yield os.environ.get("VENDROID_TEST_USB_BUS", "uhci.0")
     finally:
-        qemu.add_usb_drive(Config.QEMU_USB_DEV_ID, bus=Config.QEMU_USB_BUS,
-                           file=original["filename"], format=original["format"])
-        sleep(3)
+        with guest_usb_attachment(guest_log):
+            qemu.add_usb_drive(Config.QEMU_USB_DEV_ID, bus=Config.QEMU_USB_BUS,
+                               file=original["filename"], format=original["format"])
 
 
 @pytest.fixture
-def validation_drive(qemu, request, validation_bus):
+def validation_drive(qemu, request, validation_bus, guest_log):
     with tempfile.TemporaryDirectory(prefix="vendroid-validation-") as directory:
         path = Path(directory) / "usb.img"
         # The Linux boot copies a 370 MB ISO to the data partition; the sparse image stays cheap.
         default_size = (1024 if linux_boot_required(validation_bus) else 256) * 1024 * 1024
         with path.open("wb") as image:
             image.truncate(getattr(request, "param", default_size))
-        drive = ValidationDrive(qemu, path, "validation-usb", validation_bus)
+        drive = ValidationDrive(qemu, path, "validation-usb", validation_bus, guest_log)
         try:
             drive.attach()
             yield drive
@@ -457,7 +464,7 @@ def select_reader_card(driver, lun, *, evidence=None):
 @pytest.mark.qemu
 @pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
                     reason="Multi-slot card reader runs once per channel on xHCI")
-def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus, tmp_path):
+def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus, guest_log, tmp_path):
     profile = configured_profile()
     evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
     evidence.mkdir(parents=True, exist_ok=True)
@@ -483,14 +490,16 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
     save()
 
     original_settings = {}
-    qemu.add_managed_usb_card_reader("card-reader", bus=validation_bus, slots=slots)
+    attached = False
     try:
+        with guest_usb_attachment(guest_log):
+            qemu.add_managed_usb_card_reader("card-reader", bus=validation_bus, slots=slots)
+            attached = True
         try:
             hide_touch_indicators(driver, original_settings)
         except Exception as error:
             # Overlay-free documentation captures are optional. The USB assertions still run.
             report["overlay_error"] = type(error).__name__
-        sleep(3)  # As for ValidationDrive, let Android enumerate the hotplugged device.
         app.tap_install_ventoy(driver)
         app.select_first_usb_device_if_multiple(driver)
         app.grant_usb_permission(driver)
@@ -522,7 +531,8 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         raise
     finally:
         report["restore_errors"] = restore_touch_indicators(driver, original_settings)
-        qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
+        if attached:
+            qemu.detach_usb_card_reader("card-reader", luns_with_media=list(cards))
         for lun, path in cards.items():
             report["cards"][str(lun)]["after_sha256"] = file_digest(path)
         save()

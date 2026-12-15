@@ -29,6 +29,46 @@ class AndroidSessionTest(unittest.TestCase):
                 self.assertEqual(attempts, start.call_count)
 
 
+class GuestUsbAttachmentTest(unittest.TestCase):
+    added = (b"1008 1447 D UsbHostManager: Added device UsbDevice[mName=/dev/bus/usb/004/015,"
+             b"mVendorId=18164,mProductName=QEMU USB HARDDRIVE,mVersion=0.00]\n")
+
+    def test_old_address_removal_and_unrelated_device_do_not_unblock_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "test.log"
+            log.write_bytes(self.added)
+            with self.assertRaisesRegex(TimeoutError, "Android did not announce"):
+                with utils.guest_usb_attachment(log, timeout=0):
+                    with log.open("ab") as stream:
+                        stream.write(b"UsbHostManager: Removed device at /dev/bus/usb/004/015: QEMU USB HARDDRIVE\n")
+                        stream.write(self.added.replace(b"HARDDRIVE", b"TABLET"))
+
+    def test_delayed_attachment_can_span_log_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "test.log"
+            log.write_bytes(self.added)
+            fresh = self.added.replace(b"004/015", b"004/016")
+
+            def finish_entry(seconds):
+                if seconds == 0.25:
+                    with log.open("ab") as stream:
+                        stream.write(fresh[60:])
+
+            with patch.object(utils.time, "sleep", side_effect=finish_entry) as pause:
+                with utils.guest_usb_attachment(log, timeout=1):
+                    with log.open("ab") as stream:
+                        stream.write(fresh[:60])
+            self.assertEqual(pause.call_args_list, [call(0.25), call(3)])
+
+    def test_failure_during_hotplug_is_reported_immediately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "test.log"
+            log.touch()
+            with self.assertRaisesRegex(RuntimeError, "QMP failed"):
+                with utils.guest_usb_attachment(log, timeout=0):
+                    raise RuntimeError("QMP failed")
+
+
 class CaptureSettingsTest(unittest.TestCase):
     def test_restore_both_explicit_and_unset_indicators(self):
         driver = Mock()
