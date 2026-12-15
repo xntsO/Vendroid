@@ -155,11 +155,11 @@
     <string name="ventoy_ready_to_repair">Ventoy %1$s مثبت ويمكن إصلاحه.</string>
     <string name="ventoy_newer_than_bundled">تحتوي هذه الوحدة على Ventoy %1$s، وهو أحدث من الإصدار %2$s المرفق مع Vendroid. لا يمكن الرجوع إلى إصدار أقدم.</string>
     <string name="ventoy_unknown_version_blocked">تعذر تحديد إصدار Ventoy المثبت. تم حظر التحديث والإصلاح لمنع الرجوع المحتمل إلى إصدار أقدم.</string>
-    <string name="ventoy_metadata_only_repair">سيتم إصلاح بيانات أقسام GPT التالفة فقط. سيتم الاحتفاظ بملفات Ventoy المثبتة وملفاتك.</string>
+    <string name="ventoy_metadata_only_repair">يقتصر الإصلاح على بيانات أقسام GPT التالفة ويحافظ على إصدار Ventoy المثبّت وملفاتك.</string>
     <string name="existing_partitions_use_force_install">تحتوي هذه الوحدة على أقسام بالفعل. ارجع واختر فرض التثبيت لمحوها.</string>
     <string name="could_not_check_ventoy">تعذر فحص وحدة تخزين USB هذه.</string>
-    <string name="files_will_be_preserved">سيتم الاحتفاظ بملفاتك</string>
-    <string name="updating_ventoy_preserves_files">سيتم تحديث مكونات إقلاع Ventoy فقط. أبقِ الوحدة متصلة وأنشئ نسخة احتياطية من الملفات المهمة أولًا.</string>
+    <string name="files_will_be_preserved">يحافظ التحديث والإصلاح على ملفاتك</string>
+    <string name="ventoy_maintenance_warning">يؤدي «مسح Ventoy» إلى محو جميع الملفات على الوحدة المحددة. انسخ ملفاتك المهمة احتياطيًا أولًا وأبقِ الوحدة متصلة.</string>
     <string name="ventoy_options_summary">%1$s · exFAT · الاسم: %2$s · وحدة التخصيص: %3$s · المساحة المحجوزة: %4$s</string>
     <string name="partition_style">نمط تقسيم القرص</string>
     <string name="partition_style_description">MBR هو الخيار الافتراضي الموصى به. تتطلب الوحدات الأكبر من 2 TiB استخدام GPT ونسخة Vendroid التجريبية.</string>
