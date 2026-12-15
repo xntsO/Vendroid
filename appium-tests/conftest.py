@@ -4,6 +4,7 @@ import traceback as _tb
 from pathlib import Path
 
 from vendroid.config import Config
+from vendroid.utils import capture_failure_screen
 
 # Keep app failures and harness failures reviewable with the in-repo frames,
 # Android screen, and logcat; omit irrelevant pytest/pluggy internals.
@@ -59,17 +60,7 @@ def pytest_runtest_makereport(item, call):
         evidence_dir = os.environ.get("VENDROID_EVIDENCE_DIR")
         driver = item.funcargs.get("driver")
         if evidence_dir and driver is not None:
-            destination = Path(evidence_dir) / "failure-screens"
-            destination.mkdir(parents=True, exist_ok=True)
-            for suffix, capture in (
-                ("xml", lambda path: path.write_text(driver.page_source, encoding="utf-8")),
-                ("png", lambda path: driver.save_screenshot(str(path))),
-            ):
-                try:
-                    capture(destination / f"{item.name}.{suffix}")
-                except Exception as error:
-                    # Diagnostics must not replace the original test failure.
-                    print(f"Could not capture failure {suffix}: {error}")
+            capture_failure_screen(driver, evidence_dir, item.name)
         report.longrepr = (
             f"{call.excinfo.typename}: {_exception_message(call.excinfo.value)}\n\n"
             f"{_repo_frames(call.excinfo.tb)}"

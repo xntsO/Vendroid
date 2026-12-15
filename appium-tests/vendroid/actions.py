@@ -17,6 +17,27 @@ def open_ventoy_advanced_options(driver: Remote):
     button.click()
 
 
+def reveal_confirmation_control(driver: Remote, tag: str, *, direction: str):
+    """Scroll the confirmation content, leaving its fixed warning and actions in place."""
+    target = f'//*[@resource-id="{tag}"]'
+
+    def visible(current):
+        return next((row for row in current.find_elements("xpath", target) if row.is_displayed()), None)
+
+    # UiScrollable can report no match after a successful swipe in Compose.
+    # Re-read the actual control after every gesture, even at the end of the list.
+    for _ in range(4):
+        if control := visible(driver):
+            return control
+        content = wait_for_element(driver, '//*[@scrollable="true"]')
+        more = driver.execute_script(
+            "mobile: scrollGesture", {"elementId": content.id, "direction": direction, "percent": 0.65},
+        )
+        if not more:
+            break
+    return get_wait(driver, 10).until(visible, message=f"{tag} did not appear after scrolling {direction}")
+
+
 def assert_mirror_controls_without_age(driver: Remote):
     wait_for_element(driver, '//*[@resource-id="ventoyOnlineUpdateButton"]', timeout=30)
     disclosure = wait_for_element(driver, '//*[@resource-id="ventoyMirrorDisclosure"]', timeout=15)
