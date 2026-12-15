@@ -188,6 +188,7 @@
     <string name="storage_media_changed">تغيرت بطاقة التخزين أو وحدة USB قبل اكتمال الكتابة. أعد فحص الوحدة وأكّد العملية مرة أخرى.</string>
     <string name="no_media_inserted">لا توجد بطاقة تخزين مُدرجة في قارئ USB هذا. أدخل بطاقة وحاول مرة أخرى.</string>
     <string name="card_reader_slot_title">فتحة قارئ البطاقات</string>
+    <string name="choose_card_reader_slot">اختر بطاقة</string>
     <string name="card_reader_slot_label">الفتحة %1$d · %2$s</string>
     <string name="card_reader_single_slot_label">الفتحة %1$d (LUN %2$d) · %3$s</string>
     <string name="secure_boot">التمهيد الآمن (Secure Boot)</string>

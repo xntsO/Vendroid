@@ -5,6 +5,9 @@ import io.github.xntso.vendroid.VENTOY_INSTALL_URI
 import io.github.xntso.vendroid.VendroidApplication
 import io.github.xntso.vendroid.massstorage.PreviewUsbDevice
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
+import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -14,10 +17,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
 import tech.apter.junit.jupiter.robolectric.RobolectricExtension
@@ -65,6 +70,78 @@ class VentoyScanRequestTest {
         assertNotEquals(first, retry)
         scan(viewModel, retry) { result }
         assertEquals(VentoyDriveState.ReadyToInstall, viewModel.state.value.ventoyDriveState)
+    }
+
+    @Test
+    fun `only initial discovery defaults to the first available slot`() {
+        val request = readyViewModel().state.value.ventoyScanRequest!!
+        val slots = listOf(
+            VentoyLogicalUnit(1, result.diskSizeBytes, 512),
+            VentoyLogicalUnit(2, result.diskSizeBytes, 512),
+        )
+        assertEquals(1, request.resolveLun(slots))
+        assertEquals(2, request.copy(preferredLun = 2).resolveLun(slots))
+        assertThrows<NoMediaInsertedException> { request.resolveLun(emptyList()) }
+        assertThrows<MediaChangedException> { request.copy(preferredLun = 0).resolveLun(slots) }
+    }
+
+    @Test
+    fun `a missing selected slot cannot retarget even a retry to the only remaining card`() = runBlocking {
+        val viewModel = readyViewModel()
+        val remaining = listOf(VentoyLogicalUnit(0, result.diskSizeBytes, 512))
+        val slots = remaining + VentoyLogicalUnit(1, result.diskSizeBytes, 512)
+        viewModel.setState(
+            viewModel.state.value.copy(
+                selectedLun = 0,
+                availableLuns = slots,
+                hasRecognizedVentoy = true,
+                installedVentoyVersion = "1.1.18",
+                installedSecureBootEnabled = true,
+                scannedDiskSizeBytes = result.diskSizeBytes,
+                ventoyDriveState = VentoyDriveState.ReadyToRepair,
+            ),
+        )
+        viewModel.selectVentoyLun(1)
+        repeat(2) { attempt ->
+            if (attempt > 0) viewModel.retryVentoyScan()
+            val request = viewModel.state.value.ventoyScanRequest!!
+            scan(viewModel, request) {
+                viewModel.setVentoyAvailableLuns(request, remaining)
+                result.copy(selectedLun = request.resolveLun(remaining), availableLuns = remaining)
+            }
+            val failed = viewModel.state.value
+            assertEquals(VentoyDriveState.ScanFailed, failed.ventoyDriveState)
+            assertEquals(1, failed.selectedLun)
+            assertEquals(1, failed.ventoyOptions.targetLun)
+            assertNull(failed.ventoyOptions.expectedMediaIdentity)
+            assertNull(failed.availableLuns.selectedSlot(failed.selectedLun))
+            assertNull(failed.installedVentoyVersion)
+            assertNull(failed.installedSecureBootEnabled)
+            assertEquals(0L, failed.scannedDiskSizeBytes)
+            assertFalse(isVentoyClearOffered(failed.ventoyDriveState, failed.hasRecognizedVentoy))
+        }
+        // A deliberate choice starts a new scan. Only that scan can make the remaining card ready.
+        viewModel.selectVentoyLun(0)
+        val replacement = viewModel.state.value.ventoyScanRequest!!
+        scan(viewModel, replacement) {
+            result.copy(selectedLun = replacement.resolveLun(remaining), availableLuns = remaining)
+        }
+        assertEquals(VentoyDriveState.ReadyToInstall, viewModel.state.value.ventoyDriveState)
+        assertEquals(0, viewModel.state.value.ventoyOptions.targetLun)
+    }
+
+    @Test
+    fun `opening a different reader resets the previous reader slot`() {
+        val viewModel = readyViewModel()
+        val original = viewModel.state.value.ventoyScanRequest!!
+        val slots = listOf(VentoyLogicalUnit(2, result.diskSizeBytes, 512))
+        viewModel.setVentoyAvailableLuns(original, slots)
+        viewModel.selectVentoyLun(2)
+        viewModel.init(VENTOY_INSTALL_URI, device("Replacement USB"), Intents.OPERATION_VENTOY_INSTALL)
+        viewModel.setPermission(true)
+        viewModel.setVentoyAvailableLuns(original, slots)
+        assertNull(viewModel.state.value.ventoyScanRequest!!.preferredLun)
+        assertTrue(viewModel.state.value.availableLuns.isEmpty())
     }
 
     @Test
