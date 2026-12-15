@@ -1,5 +1,7 @@
 import appium.webdriver
 import re
+import time
+from contextlib import contextmanager
 from appium.webdriver.common.appiumby import AppiumBy
 from pathlib import Path
 from selenium.common import (
@@ -80,6 +82,32 @@ def wait_for_element(
 
 def get_adb_udid(driver: appium.webdriver.Remote) -> str:
     return driver.capabilities["deviceUDID"]
+
+
+@contextmanager
+def guest_usb_attachment(logcat: Path | None, timeout: float = 30):
+    """Wait for Bliss to publish this hotplug, even if the old address lingered after QMP detach."""
+    offset = logcat.stat().st_size if logcat else 0
+    yield
+    if logcat:
+        deadline = time.monotonic() + timeout
+        with logcat.open("rb") as stream:
+            while True:
+                # A log line may span reads. Ignore all entries before this attachment.
+                stream.seek(offset)
+                added = re.search(
+                    rb"UsbHostManager:\s+Added device UsbDevice\[mName=(/dev/bus/usb/\d+/\d+),"
+                    rb"[^\n]*?mProductName=QEMU USB HARDDRIVE,",
+                    stream.read(),
+                )
+                if added:
+                    print(f"Android attached {added[1].decode()}")
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Android did not announce the new QEMU USB drive in {logcat}")
+                time.sleep(0.25)
+    # Allow storage services to finish probing the newly announced device.
+    time.sleep(3)
 
 
 def run_adb_command(

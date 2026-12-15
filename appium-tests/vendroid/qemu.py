@@ -245,7 +245,7 @@ class QEMUController:
 
     @async_to_sync_with_loop
     async def detach_usb_drive(self, device_id: str, *, managed_node: bool = False):
-        """Wait for guest removal, then release the image before host inspection/writes."""
+        """Release the image for host access after QEMU removal. Android may still show the old address."""
         await self._remove_usb_device(device_id)
         if managed_node:
             await self._release_image_node(f"{device_id}-image")

@@ -36,7 +36,7 @@ The signed 0.2.0 stable APK used code 39. Code 40 is planned for `0.3.0-beta.1`.
 - Primary and backup GPT CRCs, matching partition tables, disk identities, and partition boundaries.
 - `fsck.exfat` from exfatprogs accepting the data partition before every host mount, independent of Vendroid's formatter and the FUSE driver. Volumes now use the recommended 5836-byte up-case table. Earlier Vendroid versions wrote a 128 KiB table, whose size overflows exfatprogs 1.2.2's checksum length and is falsely reported as corrupted.
 - Ordinary nested files, including binary and Unicode-name files, hashed from the mounted exFAT partition before and after maintenance.
-- USB detach and reattach, permission acquisition, and installed-version detection.
+- USB detach and reattach, permission acquisition, and installed-version detection. After each QEMU hotplug, CI waits for a fresh Android USB host attachment in that test's log before picking a drive. A timeout fails the test without retrying a write.
 - Healthy repair and separate primary/backup GPT-header damage and repair.
 - A real 1.1.15 payload followed by an app-driven update to bundled 1.1.18.
 - A synthetic newer payload that the app must refuse to downgrade on two connections, with boot code, partition metadata, and ordinary file hashes preserved. `appium-tests/scripts/make-relabelled-payload.sh` builds it from the verified official 1.1.18 archive and changes only the version line in its VTOYEFI `grub/grub.cfg` to 1.1.99. The app reads the installed version from that line. The fixture is never booted or published.
