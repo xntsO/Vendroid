@@ -98,8 +98,8 @@ def resolve_plan(
         if track == "production" and release_name != f"v{base_version}":
             raise ReleasePlanError("Stable releases require the exact stable version tag")
         if track == "beta":
-            if not re.fullmatch(rf"v{re.escape(base_version)}-beta.[1-9][0-9]*", release_name):
-                raise ReleasePlanError("Beta prereleases require a numbered tag such as v0.2.0-beta.2")
+            if not re.fullmatch(rf"v{re.escape(base_version)}-beta\.[1-9][0-9]*", release_name):
+                raise ReleasePlanError(f"Beta prereleases require a numbered tag such as v{base_version}-beta.1")
             version_name = release_name[1:]
         # A stable GitHub release must not depend on Play granting production access.
         publish = publishing_enabled and (track != "production" or production_enabled)
