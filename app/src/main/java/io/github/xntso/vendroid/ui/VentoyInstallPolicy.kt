@@ -12,7 +12,7 @@ internal data class ConfirmedWrite(
     val clearMode: VentoyClearMode? = null,
 ) {
     fun isCurrent(current: ConfirmOperationActivityState): Boolean {
-        if (current != state || !current.hasUsbPermission || current.selectedDevice == null) return false
+        if (current != state || !current.canConfirmWrite) return false
         if (state.openedImage == null) return false
         if (!Intents.isVentoyOperation(state.operation)) return clearMode == null
         val identity = state.ventoyOptions.expectedMediaIdentity ?: return false
