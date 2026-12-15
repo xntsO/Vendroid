@@ -17,16 +17,18 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
 from ventoy_lock import (
-    VENDOR_DIRECTORY, LicenseCheckError, commit_url, inspect_ventoy_tree, load_lock, packaged_files, require,
-    tag_url,
+    BUSYBOX_DOWNLOADS, VENDOR_DIRECTORY, LicenseCheckError, commit_url, inspect_ventoy_tree, load_lock,
+    packaged_files, require, tag_url,
 )
 
 
 DOWNLOAD_HOSTS = frozenset({"github.com", "codeload.github.com", "busybox.net"})
+MIRROR_ASSETS = "https://updates.vendroid.fhas.sa/v1/assets/"
 USER_AGENT = "Vendroid-Source-Offer/1.0"
 CHUNK_BYTES = 1024 * 1024
 MAX_REDIRECTS = 5
 TIMEOUT_SECONDS = 120
+BUSYBOX_TIMEOUT_SECONDS = 30
 ATTEMPTS = 3
 SUMS_NAME = "third-party-sources.sha256"
 GUIDE_NAME = "THIRD-PARTY-SOURCES.md"
@@ -41,19 +43,25 @@ def open_pinned(url, opener=None):
     """Follow redirects by hand so every hop stays on an expected HTTPS host."""
     opener = opener or build_opener(NoRedirects())
     target = url
+    mirrored = url.startswith(MIRROR_ASSETS)
+    timeout = BUSYBOX_TIMEOUT_SECONDS if mirrored or url.startswith(BUSYBOX_DOWNLOADS + "/") else TIMEOUT_SECONDS
     for _ in range(MAX_REDIRECTS + 1):
         parsed = urlsplit(target)
-        require(parsed.scheme == "https" and parsed.netloc in DOWNLOAD_HOSTS and not parsed.fragment,
+        allowed = target == url if mirrored else parsed.netloc in DOWNLOAD_HOSTS
+        require(parsed.scheme == "https" and allowed and not parsed.fragment,
                 f"Source download left its expected hosts: {parsed.netloc or target}")
         request = Request(target, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
         try:
-            response = opener.open(request, timeout=TIMEOUT_SECONDS)
+            response = opener.open(request, timeout=timeout)
         except HTTPError as error:
             response = error
         if response.status == 200:
             return response
         try:
+            if response.status in (408, 429, 500, 502, 503, 504) or (mirrored and response.status == 404):
+                raise URLError(f"Source download returned HTTP {response.status}")
             require(response.status in (301, 302, 303, 307, 308), f"Source download returned HTTP {response.status}")
+            require(not mirrored, "A pinned mirror asset must not redirect")
             location = response.headers.get("Location")
             require(location, "Source download redirect has no destination")
             target = urljoin(target, location)
@@ -81,8 +89,14 @@ def download(archive, destination, opener=open_pinned):
 
 def download_with_retries(archive, destination, opener=open_pinned, pause=time.sleep):
     for attempt in range(ATTEMPTS):
+        source = archive
+        if attempt == 1 and archive["url"] == f"{BUSYBOX_DOWNLOADS}/{archive['name']}":
+            # A mirror miss (for example a newly bundled release) falls back to upstream.
+            # Both URLs must supply the exact size and SHA-256 already in the source lock.
+            source = {**archive, "url": f"{MIRROR_ASSETS}{archive['sha256']}/{archive['name']}"}
+            print(f"Retrying {archive['name']} from the Vendroid mirror", file=sys.stderr)
         try:
-            return download(archive, destination, opener)
+            return download(source, destination, opener)
         except (URLError, HTTPException, TimeoutError, ConnectionError) as error:
             if attempt == ATTEMPTS - 1:
                 raise LicenseCheckError(

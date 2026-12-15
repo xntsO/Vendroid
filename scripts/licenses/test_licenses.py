@@ -14,7 +14,8 @@ from urllib.error import URLError
 import zipfile
 
 from prepare_sources import (
-    GUIDE_NAME, SUMS_NAME, download_with_retries, open_pinned, prepare, verify_ventoy_tree,
+    BUSYBOX_TIMEOUT_SECONDS, GUIDE_NAME, SUMS_NAME, TIMEOUT_SECONDS, download_with_retries, open_pinned,
+    prepare, verify_ventoy_tree,
 )
 from ventoy_lock import (
     ASSET_ROOT, REQUIRED_LICENSES, ROOT, VENDOR_DIRECTORY, LicenseCheckError, check_notices, check_pins,
@@ -131,9 +132,11 @@ class Opener:
     def __init__(self, responses):
         self.responses = list(responses)
         self.urls = []
+        self.timeouts = []
 
     def open(self, request, timeout):
         self.urls.append(request.full_url)
+        self.timeouts.append(timeout)
         return self.responses.pop(0)
 
 
@@ -434,12 +437,52 @@ class SourceFixtures(unittest.TestCase):
 
         download_with_retries(archive, destination, flaky, pauses.append)
         self.assertEqual((len(attempts), pauses, destination.read_bytes()), (3, [5, 10], data))
+        mirror = f"https://updates.vendroid.fhas.sa/v1/assets/{digest(data)}/{archive['name']}"
+        self.assertEqual(attempts, [archive["url"], mirror, archive["url"]])
 
         def down(url):
             raise URLError("unreachable")
 
         with self.assertRaisesRegex(LicenseCheckError, "could not be downloaded"):
             download_with_retries(archive, destination, down, pauses.append)
+
+    def test_busybox_mirror_only_retries_availability_failures_and_cannot_change_the_pin(self):
+        name = "busybox-1.27.1.tar.bz2"
+        data = BUSYBOX["1.27.1"]
+        source = f"https://busybox.net/downloads/{name}"
+        archive = pinned(name, source, data)
+        mirror = f"https://updates.vendroid.fhas.sa/v1/assets/{digest(data)}/{name}"
+        destination = Path(self.directory.name) / name
+
+        def fetch(*responses):
+            transport = Opener(responses)
+            download_with_retries(archive, destination, lambda url: open_pinned(url, transport), lambda _: None)
+            self.assertEqual(destination.read_bytes(), data)
+            self.assertEqual(transport.timeouts, [BUSYBOX_TIMEOUT_SECONDS] * len(responses))
+            self.assertEqual(archive, pinned(name, source, data))
+            return transport.urls
+
+        self.assertEqual(fetch(Response(status=503), Response(data)), [source, mirror])
+        self.assertEqual(fetch(Response(status=429), Response(status=404), Response(data)), [source, mirror, source])
+        for bad in (data[:-1], data + b"!", bytes(len(data))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(LicenseCheckError, "pinned"):
+                fetch(Response(status=502), Response(bad))
+            with self.subTest(upstream=bad), self.assertRaisesRegex(LicenseCheckError, "pinned"):
+                fetch(Response(bad))
+        with self.assertRaisesRegex(LicenseCheckError, "must not redirect"):
+            fetch(Response(status=503), Response(status=302, headers={"Location": source}))
+        with self.assertRaisesRegex(LicenseCheckError, "expected hosts"):
+            fetch(Response(status=302, headers={"Location": mirror}))
+
+    def test_ventoy_retries_stay_on_the_pinned_upstream_source(self):
+        data = b"ventoy archive"
+        url = "https://github.com/ventoy/Ventoy/archive/refs/tags/v9.9.9.tar.gz"
+        archive = pinned("ventoy-9.9.9-source.tar.gz", url, data)
+        transport = Opener([Response(status=503), Response(data)])
+        download_with_retries(archive, Path(self.directory.name) / archive["name"],
+                              lambda target: open_pinned(target, transport), lambda _: None)
+        self.assertEqual(transport.urls, [url, url])
+        self.assertEqual(transport.timeouts, [TIMEOUT_SECONDS, TIMEOUT_SECONDS])
 
 
 if __name__ == "__main__":
