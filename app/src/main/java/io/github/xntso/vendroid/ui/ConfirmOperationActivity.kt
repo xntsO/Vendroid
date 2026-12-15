@@ -486,9 +486,10 @@ class ConfirmOperationActivity : ActivityBase() {
                 }
 
                 if (showClearDialog) {
+                    val name = uiState.selectedDevice?.name ?: stringResource(R.string.unknown_device)
+                    val slot = uiState.confirmationSlot
                     ClearVentoyDialog(
-                        deviceName = uiState.selectedDevice?.name
-                            ?: stringResource(R.string.unknown_device),
+                        deviceName = if (slot == null) name else "$name (${slot.slotLabel()})",
                         onConfirm = { mode ->
                             showClearDialog = false
                             pendingWrite = ConfirmedWrite(uiState, mode)
@@ -565,6 +566,10 @@ class ConfirmOperationActivity : ActivityBase() {
 }
 
 @Composable
+private fun VentoyLogicalUnit.slotLabel(): String =
+    stringResource(R.string.card_reader_slot_label, lun + 1, sizeBytes.toHRSize())
+
+@Composable
 private fun VentoyLogicalUnitSelector(
     availableLuns: List<VentoyLogicalUnit>,
     selectedLun: Int?,
@@ -600,17 +605,7 @@ private fun VentoyLogicalUnitSelector(
                 modifier = Modifier.appiumTag("ventoyLunSelectorButton"),
                 onClick = { expanded = true },
             ) {
-                if (activeSlot == null) {
-                    Text(stringResource(R.string.choose_card_reader_slot))
-                } else {
-                    Text(
-                        stringResource(
-                            R.string.card_reader_slot_label,
-                            activeSlot.lun + 1,
-                            activeSlot.sizeBytes.toHRSize(),
-                        ),
-                    )
-                }
+                Text(activeSlot?.slotLabel() ?: stringResource(R.string.choose_card_reader_slot))
             }
             DropdownMenu(
                 expanded = expanded,
@@ -619,15 +614,7 @@ private fun VentoyLogicalUnitSelector(
                 availableLuns.forEach { slot ->
                     DropdownMenuItem(
                         modifier = Modifier.appiumTag("ventoyLunOption_${slot.lun}"),
-                        text = {
-                            Text(
-                                stringResource(
-                                    R.string.card_reader_slot_label,
-                                    slot.lun + 1,
-                                    slot.sizeBytes.toHRSize(),
-                                ),
-                            )
-                        },
+                        text = { Text(slot.slotLabel()) },
                         onClick = {
                             expanded = false
                             onSelectLun(slot.lun)
@@ -1060,6 +1047,14 @@ fun ConfirmationView(
                         contentDescription = null
                     )
                     Column {
+                        uiState.confirmationSlot?.let { slot ->
+                            Text(
+                                modifier = Modifier.appiumTag("ventoyConfirmationSlot"),
+                                text = slot.slotLabel(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                         Text(
                             text = stringResource(
                                 if (isUpdate) R.string.files_will_be_preserved
