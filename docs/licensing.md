@@ -29,6 +29,8 @@ Gradle packages that folder as `assets/ventoy_licenses/` in every APK and bundle
 
 ### BusyBox
 
+Release builds fetch each BusyBox archive from busybox.net. After a temporary network failure, CI tries the Vendroid mirror using the SHA-256 and filename in the lock. A missing mirror copy sends the final attempt back to busybox.net. Both sources must match the locked size and SHA-256. A mismatch fails verification immediately. The mirror copy cannot redirect the request.
+
 Ventoy's `License/license-busybox.txt` says Ventoy uses BusyBox unmodified and ships only binaries. The Ventoy repository has the build settings but not the BusyBox source ([ventoy/Ventoy#3224](https://github.com/ventoy/Ventoy/issues/3224)). The lock therefore pins the upstream source of each BusyBox release found in the payload.
 
 | BusyBox | Files in the Ventoy tree | How the version was identified |
