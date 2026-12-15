@@ -3,15 +3,20 @@ Install and manage Ventoy on external USB drives from Android, without root.
 Vendroid prepares a USB drive so you can keep multiple boot images on it and choose an image when booting a compatible computer. Copy images to the drive from a computer or a file manager that can open it.
 
 Features
-• Install Ventoy with an exFAT data partition.
-• Detect, update, and repair supported existing Ventoy layouts.
+• Install Ventoy with an exFAT data partition using MBR or GPT.
+• Detect, update, and repair supported Ventoy drives while keeping your files.
 • Use the bundled official Ventoy payload offline.
 • Optionally download a compatible official Ventoy release through Vendroid's update mirror and verify its published checksum, without waiting for a new app release.
 • Work directly with USB mass-storage devices after you grant USB permission.
 
-You need an Android device with USB host support, a compatible USB drive, and an appropriate cable or adapter. Internal SD card slots are not supported. Hardware and boot-image compatibility varies.
+New in the 0.3.0 beta
+• Remove Ventoy from a recognized drive with Clear Ventoy. Format it as one empty exFAT partition or leave it unallocated for later use.
+• Choose a card by slot and capacity in a compatible USB reader. Vendroid skips empty slots and stops if it detects write protection or a card change.
+• See whether Ventoy's Secure Boot support is enabled on your drive. Update and repair keep the detected setting. The beta also lets you turn support off during installation without changing your computer's firmware settings.
 
-Back up your USB drive before use. Installing Ventoy erases the selected drive. Keep it connected throughout an operation. Update and repair are intended to preserve ordinary files, but backups remain essential.
+You need an Android device with USB host support, a compatible USB drive or USB card reader, and an appropriate cable or adapter. The phone's built-in SD card slot is unsupported. Compatibility varies by hardware and boot image.
+
+Back up your USB drive or card before use. Installing Ventoy and using Clear Ventoy both erase the selected drive. Neither securely overwrites every sector. Keep the drive connected and leave the card in its slot until Vendroid finishes.
 
 Stable releases support MBR and GPT drives up to 2 TiB, with MBR recommended. The Vendroid beta channel adds experimental support for larger drives. Beta replaces the stable Vendroid installation and may contain unfinished features.
 
@@ -19,6 +24,6 @@ Vendroid is open source and has no ads or account requirement. It is a modified 
 
 The bundled Ventoy 1.1.18 is free software under the GNU GPLv3 and contains other open-source components, including GRUB 2 and BusyBox. Their license texts are in the app. The Ventoy source code is tag v1.1.18, commit 6116894ab8abdf3ef8d43411a6732d34ee19214e:
 https://github.com/ventoy/Ventoy/tree/v1.1.18
-A copy of that source and of the BusyBox source is attached to each Vendroid release on GitHub.
+The GitHub release for this version includes that source and the BusyBox source.
 
 Source and issue reports: https://github.com/xntsO/Vendroid
