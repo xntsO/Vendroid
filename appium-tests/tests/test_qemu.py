@@ -25,7 +25,7 @@ from vendroid.firmware_validation import (
     secure_boot_required, validate_secure_boot, verify_firmware_boot, verify_linux_boot,
 )
 from vendroid.service_recording import ServiceRecording
-from vendroid.validation_profiles import LARGE_DRIVE_BYTES, configured_profile
+from vendroid.validation_profiles import LARGE_DRIVE_BYTES, configured_profile, configured_version
 from vendroid.utils import used, wait_for_element
 
 used(appium_service)
@@ -168,7 +168,7 @@ def boot_region_digest(path):
 
 def validation_identity(driver, profile):
     assert package_name == profile.package
-    version = profile.version(os.environ.get("VENDROID_VERSION", "0.2.0"))
+    version = profile.version(configured_version())
     wait_for_element(driver, f'//*[@text="{profile.app_name} v{version}"]', timeout=15)
     assert driver.current_package == profile.package
     return {"channel": profile.channel, "package": profile.package, "version": version,

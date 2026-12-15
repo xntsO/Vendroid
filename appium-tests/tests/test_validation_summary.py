@@ -20,6 +20,15 @@ COMMIT = "a" * 40
 VERSION = "0.2.0"
 
 
+class ValidationVersionTest(unittest.TestCase):
+    def test_standalone_version_matches_gradle_and_ci_can_override_it(self):
+        gradle = (Path(__file__).resolve().parents[2] / "app/build.gradle.kts").read_text(encoding="utf-8")
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertIn(f'versionName = "{summary.configured_version()}"', gradle)
+        with mock.patch.dict("os.environ", {"VENDROID_VERSION": "1.2.3"}, clear=True):
+            self.assertEqual("1.2.3", summary.configured_version())
+
+
 class ValidationSummaryTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
