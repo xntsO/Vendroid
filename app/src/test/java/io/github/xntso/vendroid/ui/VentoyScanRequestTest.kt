@@ -7,7 +7,9 @@ import io.github.xntso.vendroid.massstorage.PreviewUsbDevice
 import io.github.xntso.vendroid.massstorage.UsbMassStorageDeviceDescriptor
 import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
+import io.github.xntso.vendroid.ventoy.VentoyClearMode
 import io.github.xntso.vendroid.ventoy.VentoyLogicalUnit
+import io.github.xntso.vendroid.ventoy.VentoyMediaIdentity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -142,6 +144,51 @@ class VentoyScanRequestTest {
         viewModel.setVentoyAvailableLuns(original, slots)
         assertNull(viewModel.state.value.ventoyScanRequest!!.preferredLun)
         assertTrue(viewModel.state.value.availableLuns.isEmpty())
+    }
+
+    @Test
+    fun `pending writes require the same completed scan and card the user confirmed`() {
+        val viewModel = readyViewModel()
+        val identity = VentoyMediaIdentity(2, result.diskSizeBytes, 512, "a".repeat(64), null, null)
+        viewModel.setVentoyScanResult(
+            diskInfo = null,
+            hasAnyPartition = false,
+            diskSizeBytes = result.diskSizeBytes,
+            bundledVersion = result.bundledVersion,
+            selectedLun = 2,
+            mediaIdentity = identity,
+        )
+        val install = viewModel.state.value
+        val repair = install.copy(
+            operation = Intents.OPERATION_VENTOY_UPDATE,
+            ventoyDriveState = VentoyDriveState.ReadyToRepair,
+            hasRecognizedVentoy = true,
+        )
+        assertFalse(ConfirmedWrite(install, VentoyClearMode.Unallocated).isCurrent(install))
+        val writes = listOf(
+            ConfirmedWrite(install),
+            ConfirmedWrite(repair),
+            ConfirmedWrite(repair, VentoyClearMode.FullDriveExFat),
+            ConfirmedWrite(repair, VentoyClearMode.Unallocated),
+        )
+        for (write in writes) {
+            val state = write.state
+            assertTrue(write.isCurrent(state))
+            assertFalse(write.isCurrent(state.copy(hasUsbPermission = false)))
+            assertFalse(write.isCurrent(state.copy(ventoyScanGeneration = state.ventoyScanGeneration + 1)))
+            val swapped = state.ventoyOptions.copy(
+                expectedMediaIdentity = identity.copy(headSha256 = "b".repeat(64)),
+            )
+            assertFalse(write.isCurrent(state.copy(ventoyOptions = swapped)))
+            assertFalse(write.isCurrent(state.copy(ventoyOptions = state.ventoyOptions.copy(label = "Changed"))))
+            val wrongSlot = state.copy(selectedLun = 1)
+            assertFalse(write.copy(state = wrongSlot).isCurrent(wrongSlot))
+            val unscanned = state.copy(ventoyOptions = state.ventoyOptions.copy(expectedMediaIdentity = null))
+            assertFalse(write.copy(state = unscanned).isCurrent(unscanned))
+            viewModel.init(VENTOY_INSTALL_URI, device, Intents.OPERATION_VENTOY_INSTALL)
+            viewModel.setPermission(true)
+            assertFalse(write.isCurrent(viewModel.state.value))
+        }
     }
 
     @Test

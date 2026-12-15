@@ -253,10 +253,11 @@ class ConfirmOperationActivity : ActivityBase() {
         unregisterUsbReceiver()
     }
 
-    private fun writeImage(uri: Uri, device: UsbMassStorageDeviceDescriptor) {
+    private fun writeImage(state: ConfirmOperationActivityState) {
+        val uri = requireNotNull(state.openedImage)
+        val device = requireNotNull(state.selectedDevice)
         println("writeImage $uri, $device")
         val jobId = Random.nextInt()
-        val state = mViewModel.state.value
         val operation = state.operation
         val ventoyOptions = state.ventoyOptions
         val intent = when (operation) {
@@ -280,13 +281,14 @@ class ConfirmOperationActivity : ActivityBase() {
         startJob(intent, uri, device, jobId, operation, mForceInstall, ventoyOptions)
     }
 
-    private fun clearVentoy(device: UsbMassStorageDeviceDescriptor, clearMode: VentoyClearMode) {
+    private fun clearVentoy(state: ConfirmOperationActivityState, clearMode: VentoyClearMode) {
+        val device = requireNotNull(state.selectedDevice)
         val jobId = Random.nextInt()
         val intent = getStartVentoyClearJobIntent(
             destDevice = device,
             jobId = jobId,
             clearMode = clearMode,
-            ventoyOptions = mViewModel.state.value.ventoyOptions,
+            ventoyOptions = state.ventoyOptions,
             packageContext = this,
             cls = WorkerService::class.java,
         )
@@ -417,11 +419,10 @@ class ConfirmOperationActivity : ActivityBase() {
         setContent {
             MainView(mViewModel) {
                 val uiState by mViewModel.state.collectAsState()
-                var showLayFlatDialog by rememberSaveable { mutableStateOf(false) }
+                // Never restore a destructive confirmation after recreation or a different scan.
+                var pendingWrite by remember(uiState) { mutableStateOf<ConfirmedWrite?>(null) }
                 var showAdvancedOptions by rememberSaveable { mutableStateOf(false) }
-                var showClearDialog by rememberSaveable { mutableStateOf(false) }
-                // Set only after the user confirmed the destructive Clear Ventoy dialog.
-                var pendingClearMode by rememberSaveable { mutableStateOf<VentoyClearMode?>(null) }
+                var showClearDialog by remember(uiState) { mutableStateOf(false) }
 
                 // Scanning keeps the same request key instead of cancelling its own IO.
                 LaunchedEffect(uiState.ventoyScanRequest) {
@@ -439,8 +440,7 @@ class ConfirmOperationActivity : ActivityBase() {
                 }
 
                 ConfirmationView(mViewModel, onConfirm = {
-                    pendingClearMode = null
-                    showLayFlatDialog = true
+                    pendingWrite = ConfirmedWrite(uiState)
                 }, onClearVentoy = {
                     showClearDialog = true
                 }, onCancel = {
@@ -468,27 +468,20 @@ class ConfirmOperationActivity : ActivityBase() {
                     )
                 })
 
-                LaunchedEffect(uiState.hasUsbPermission, showLayFlatDialog) {
-                    println("hasUsbPermission: ${uiState.hasUsbPermission}")
-                }
-
-                if (uiState.hasUsbPermission && showLayFlatDialog) {
+                val confirmed = pendingWrite
+                if (confirmed != null && confirmed.isCurrent(uiState)) {
                     LayFlatOnTableBottomSheet(
                         onReady = {
-                            println("onReady")
-                            val clearMode = pendingClearMode
-                            if (clearMode != null) {
-                                clearVentoy(uiState.selectedDevice!!, clearMode)
-                            } else {
-                                writeImage(
-                                    uiState.openedImage!!, uiState.selectedDevice!!
-                                )
+                            if (pendingWrite == confirmed && confirmed.isCurrent(mViewModel.state.value)) {
+                                pendingWrite = null
+                                if (confirmed.clearMode != null) {
+                                    clearVentoy(confirmed.state, confirmed.clearMode)
+                                } else {
+                                    writeImage(confirmed.state)
+                                }
                             }
                         },
-                        onDismissRequest = {
-                            showLayFlatDialog = false
-                            pendingClearMode = null
-                        },
+                        onDismissRequest = { pendingWrite = null },
                     )
                 }
 
@@ -498,8 +491,7 @@ class ConfirmOperationActivity : ActivityBase() {
                             ?: stringResource(R.string.unknown_device),
                         onConfirm = { mode ->
                             showClearDialog = false
-                            pendingClearMode = mode
-                            showLayFlatDialog = true
+                            pendingWrite = ConfirmedWrite(uiState, mode)
                         },
                         onDismissRequest = { showClearDialog = false },
                     )
