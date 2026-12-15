@@ -1,6 +1,22 @@
 package io.github.xntso.vendroid.ventoy
 
+import io.github.xntso.vendroid.utils.exception.base.FatalException
 import java.io.IOException
+import java.util.concurrent.CancellationException
+
+/**
+ * A damaged metadata field or GPT copy can be missing. A fatal media error invalidates the
+ * entire scan, even if the reader reports the change only once and later reads succeed.
+ */
+internal inline fun <T> readDiskMetadataOrNull(read: () -> T): T? = try {
+    read()
+} catch (fatal: FatalException) {
+    throw fatal
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
 
 class VentoyDiskScanner {
     fun scan(device: RawBlockDevice): VentoyDiskInfo? {
@@ -54,7 +70,7 @@ class VentoyDiskScanner {
         device: RawBlockDevice,
         protectiveMbrHealthy: Boolean,
     ): VentoyDiskInfo? {
-        val gpt = runCatching { VentoyGpt.readRecoverable(device) }.getOrNull() ?: return null
+        val gpt = readDiskMetadataOrNull { VentoyGpt.readRecoverable(device) } ?: return null
         val part1 = gpt.partition1
         val part2 = gpt.partition2
         val totalSectors = device.sizeBytes / VentoyDiskLayout.SECTOR_SIZE
@@ -89,14 +105,14 @@ class VentoyDiskScanner {
         device: RawBlockDevice,
         partitionStartSector: Long,
     ): VtoyEfiMetadata {
-        val fat = runCatching { Fat16Reader(device, partitionStartSector) }.getOrNull()
+        val fat = readDiskMetadataOrNull { Fat16Reader(device, partitionStartSector) }
             ?: return VtoyEfiMetadata(installedVersion = null, secureBootEnabled = null)
-        val version = runCatching {
+        val version = readDiskMetadataOrNull {
             fat.readText("/grub/grub.cfg")?.let(VentoyVersion::fromGrubConfig)
-        }.getOrNull() ?: runCatching {
+        } ?: readDiskMetadataOrNull {
             fat.readText("/ventoy/version")?.trim()
-        }.getOrNull()
-        val secureBootEnabled = runCatching { VentoySecureBoot.detect(fat) }.getOrNull()
+        }
+        val secureBootEnabled = readDiskMetadataOrNull { VentoySecureBoot.detect(fat) }
         return VtoyEfiMetadata(
             installedVersion = version,
             secureBootEnabled = secureBootEnabled,
@@ -132,6 +148,8 @@ class VentoyDiskScanner {
                 ) {
                     return true
                 }
+            } catch (fatal: FatalException) {
+                throw fatal
             } catch (exception: IOException) {
                 readFailure = readFailure ?: exception
             }

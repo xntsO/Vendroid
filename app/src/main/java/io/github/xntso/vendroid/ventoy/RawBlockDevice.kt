@@ -5,6 +5,7 @@ import io.github.xntso.vendroid.utils.exception.MediaChangedException
 import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
 import io.github.xntso.vendroid.utils.exception.WriteProtectedException
+import io.github.xntso.vendroid.utils.exception.base.FatalException
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import me.jahnen.libaums.core.driver.scsi.commands.sense.DataProtect
 import me.jahnen.libaums.core.driver.scsi.commands.sense.MediaNotInserted
@@ -139,6 +140,7 @@ class BlockDeviceRawBlockDevice(
     }
 
     private fun mapIoException(exception: IOException): Exception = when (exception) {
+        is FatalException -> exception
         is DataProtect -> WriteProtectedException()
         is MediaNotInserted -> NoMediaInsertedException()
         is UnitAttention -> MediaChangedException()

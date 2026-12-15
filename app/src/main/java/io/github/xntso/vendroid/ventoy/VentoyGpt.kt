@@ -272,7 +272,7 @@ internal object VentoyGpt {
         val lastSector = totalSectors - 1
         val expectedLastUsableSector =
             totalSectors - VentoyDiskLayout.GPT_BACKUP_SECTOR_COUNT - 1
-        val primary = runCatching {
+        val primary = readDiskMetadataOrNull {
             readCopy(
                 device = device,
                 headerSector = VentoyDiskLayout.GPT_PRIMARY_HEADER_SECTOR,
@@ -280,8 +280,8 @@ internal object VentoyGpt {
                 expectedTableStartSector = VentoyDiskLayout.GPT_PRIMARY_TABLE_START_SECTOR,
                 expectedLastUsableSector = expectedLastUsableSector,
             )
-        }.getOrNull()
-        val backup = runCatching {
+        }
+        val backup = readDiskMetadataOrNull {
             readCopy(
                 device = device,
                 headerSector = lastSector,
@@ -289,7 +289,7 @@ internal object VentoyGpt {
                 expectedTableStartSector = lastSector - VentoyDiskLayout.GPT_TABLE_SECTOR_COUNT,
                 expectedLastUsableSector = expectedLastUsableSector,
             )
-        }.getOrNull()
+        }
         require(primary != null || backup != null) { "No valid GPT header and partition table copy." }
         if (primary != null && backup != null) {
             require(primary.header.diskGuid.contentEquals(backup.header.diskGuid)) {

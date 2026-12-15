@@ -1,6 +1,7 @@
 package io.github.xntso.vendroid.ventoy
 
 import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
+import io.github.xntso.vendroid.utils.exception.base.FatalException
 import org.tukaani.xz.XZInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -289,8 +290,9 @@ class VentoyInstaller(
                 "Ventoy disk image decompressed to $size bytes."
             }
             file
-        } catch (_: IOException) {
+        } catch (error: IOException) {
             tempFile?.delete()
+            if (error is FatalException) throw error
             null
         } catch (error: Throwable) {
             tempFile?.delete()

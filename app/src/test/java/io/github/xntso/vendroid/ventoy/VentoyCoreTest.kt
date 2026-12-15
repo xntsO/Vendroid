@@ -2,22 +2,29 @@ package io.github.xntso.vendroid.ventoy
 
 import io.github.xntso.vendroid.MemoryBufferBlockDeviceDriver
 import io.github.xntso.vendroid.massstorage.CacheSynchronizingBlockDevice
+import io.github.xntso.vendroid.utils.exception.MediaChangedException
+import io.github.xntso.vendroid.utils.exception.NoMediaInsertedException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
 import io.github.xntso.vendroid.utils.exception.VentoyVerificationFailedException
+import io.github.xntso.vendroid.utils.exception.WriteProtectedException
+import io.github.xntso.vendroid.utils.exception.base.FatalException
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.junit.jupiter.api.io.TempDir
 import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.SecureRandom
@@ -378,6 +385,123 @@ class VentoyDiskScannerTest {
         )
 
         assertNull(VentoyDiskScanner().scan(device))
+    }
+}
+
+class VentoyMediaErrorTest {
+    @Test
+    fun `a fatal error while staging cannot fall back to streaming and start an install`(@TempDir scratch: File) {
+        val payload = syntheticPayload()
+        val failure = MediaChangedException()
+        var opens = 0
+        val interrupted = VentoyPayload(payload.manifest) { path ->
+            // The first open validates the archive. Only the staging read reports a change.
+            if (path == "ventoy/ventoy.disk.img.xz") {
+                opens++
+                if (opens == 2) throw failure
+            }
+            payload.open(path)
+        }
+        val device = WriteTrackingDevice(memoryDevice(40L * 1024 * 1024))
+
+        val thrown = assertThrows<MediaChangedException> {
+            VentoyInstaller(interrupted, scratchDir = scratch).install(device)
+        }
+        assertSame(failure, thrown)
+        assertTrue(device.writes.isEmpty())
+        assertTrue(scratch.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `a valid backup GPT signature cannot hide a card change during install checks`() {
+        val device = installedGptDevice()
+        device.write(510, byteArrayOf(0, 0)) // Force the scanner to probe the GPT signatures.
+        val scanner = VentoyDiskScanner()
+        val installer = VentoyInstaller(syntheticPayload())
+
+        assertAbortsBeforeWriting(device, 512L, MediaChangedException()) { scanner.scan(it) }
+        assertAbortsBeforeWriting(device, 512L, MediaChangedException()) { installer.install(it) }
+    }
+
+    @Test
+    fun `clear and repair stop on fatal reads of either GPT copy even after a successful scan`() {
+        val device = installedGptDevice()
+        val installer = VentoyInstaller(syntheticPayload())
+        for (header in listOf(512L, device.sizeBytes - 512)) {
+            assertAbortsBeforeWriting(device, header, NoMediaInsertedException()) {
+                VentoyCleaner().clear(it)
+            }
+            // Clear rechecks extra partitions and Repair rechecks redundancy before writing.
+            assertAbortsBeforeWriting(device, header, MediaChangedException(), onRead = 2) {
+                VentoyCleaner().clear(it)
+            }
+            assertAbortsBeforeWriting(device, header, WriteProtectedException(), onRead = 2) {
+                installer.upgrade(it)
+            }
+        }
+    }
+
+    @Test
+    fun `neither clear mode can erase a card that changed while opening VTOYEFI`() {
+        val device = memoryDevice(40L * 1024 * 1024)
+        val installer = VentoyInstaller(syntheticPayload())
+        for (style in VentoyPartitionStyle.entries) {
+            val plan = installer.install(
+                device, VentoyInstallOptions(forceInstall = true, partitionStyle = style),
+            )
+            val bootOffset = plan.partition2StartSector * 512
+            for (mode in VentoyClearMode.entries) {
+                assertAbortsBeforeWriting(device, bootOffset, MediaChangedException()) {
+                    VentoyCleaner().clear(it, VentoyClearOptions(mode))
+                }
+            }
+            assertAbortsBeforeWriting(device, bootOffset, NoMediaInsertedException()) {
+                VentoySecureBoot.isEnabled(it, plan.partition2StartSector)
+            }
+        }
+    }
+
+    @Test
+    fun `a card change during version or Secure Boot detection blocks both update and metadata repair`() {
+        val device = installedGptDevice()
+        val info = VentoyDiskScanner().scan(device)!!
+        val fat = Fat16Reader(device, info.partition2StartSector)
+        val root = fat.partitionOffsetBytes + fat.firstRootDirSector.toLong() * fat.bytesPerSector
+        // An unknown version normally allows metadata-only repair of this damaged GPT.
+        device.write(512 + 24, byteArrayOf(0x7F))
+        val installer = VentoyInstaller(syntheticPayload("1.1.18"))
+
+        // The fixture looks up /grub/grub.cfg, then /ventoy/version, then the EFI directory.
+        for (lookup in 1..3) {
+            assertAbortsBeforeWriting(device, root, MediaChangedException(), onRead = lookup) {
+                installer.upgrade(it)
+            }
+        }
+    }
+
+    private fun assertAbortsBeforeWriting(
+        device: RawBlockDevice,
+        targetOffset: Long,
+        failure: FatalException,
+        onRead: Int = 1,
+        operation: (RawBlockDevice) -> Unit,
+    ) {
+        // A reader may report Unit Attention just once. Subsequent reads would succeed.
+        val changingDevice = object : RawBlockDevice by device {
+            var matchingReads = 0
+
+            override fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int) {
+                if (targetOffset in offset until offset + length) {
+                    matchingReads++
+                    if (matchingReads == onRead) throw failure
+                }
+                device.read(offset, destination, destinationOffset, length)
+            }
+        }
+        val tracked = WriteTrackingDevice(changingDevice)
+        val thrown = assertThrows<FatalException> { operation(tracked) }
+        assertSame(failure, thrown)
+        assertTrue(tracked.writes.isEmpty(), "Unexpected writes after a fatal read at $targetOffset")
     }
 }
 
@@ -1340,6 +1464,10 @@ class BlockDeviceRawBlockDeviceTest {
         driver.failure = failure
         val exception = assertThrows<UsbCommunicationException> { device.flush() }
         assertEquals(failure, exception.cause)
+
+        val changed = MediaChangedException()
+        driver.failure = changed
+        assertSame(changed, assertThrows<MediaChangedException> { device.flush() })
     }
 
     @Test
