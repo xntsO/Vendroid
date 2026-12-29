@@ -99,15 +99,14 @@ def driver(android_session, request) -> Generator[appium.webdriver.Remote, None,
 
         print("[DEBUG] Yielding driver.")
         yield _driver
-
-        # noinspection PyBroadException
+    finally:
+        # A setup or test failure must still release the app before the next case.
         try:
             if not Config.DISABLE_SHUTDOWN:
                 print("[DEBUG] Terminating app...")
                 _driver.terminate_app(package_name)
         except Exception:
-            pass
-    finally:
+            traceback.print_exc()
         print("[DEBUG] Cleaning up...")
         if Config.LOGCAT_DIR:
             if logcat is not None:
