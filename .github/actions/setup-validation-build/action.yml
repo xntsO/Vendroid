@@ -11,6 +11,9 @@ runs:
       with:
         gradle-version: wrapper
         add-job-summary: on-failure
+        # A branch dispatch can warm its own cache for subsequent revisions.
+        # PRs and tags only read caches. Signing uses separate setup steps.
+        cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref_type != 'branch') }}
     - uses: actions/download-artifact@v7
       with:
         name: vendroid-android-inputs

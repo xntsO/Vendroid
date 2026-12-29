@@ -31,6 +31,22 @@ PLAY = workflow("publish-google-play.yml")
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_only_unsigned_assembly_uses_gradle_task_outputs(self):
+        setup = ROOT / ".github/actions/setup-validation-build/action.yml"
+        steps = yaml.load(setup.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
+        gradle, = [step for step in steps if step.get("uses", "").startswith("gradle/actions/setup-gradle@")]
+        self.assertEqual(gradle["with"]["cache-read-only"],
+                         "${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' "
+                         "|| github.ref_type != 'branch') }}")
+        for name, job in {**JOBS, **PLAY["jobs"]}.items():
+            commands = [step.get("run", "") for step in job.get("steps", [])]
+            cached = [task for task in commands if "--build-cache" in task]
+            if name.startswith("build-"):
+                self.assertEqual(len(cached), 1)
+                self.assertIn("assembleFoss", cached[0])
+            else:
+                self.assertFalse(cached)
+
     def test_signed_and_unsigned_inputs_use_the_tested_payload(self):
         self.assertEqual(CI["env"]["VENTOY_VERSION"], PLAY["env"]["VENTOY_VERSION"])
         for job in (JOBS["validation-tools"], JOBS["android-inputs"], JOBS["signed-apk"], PLAY["jobs"]["bundle"]):
