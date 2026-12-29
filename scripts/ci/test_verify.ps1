@@ -108,6 +108,7 @@ $signed = @{ event = 'workflow_dispatch'; display_title = 'Signed candidate 0123
 # Reused without a dispatch.
 $cases = [ordered]@{
     'a passed push' = @{}
+    'a folded run name' = @{ runs = @(New-Run @{ display_title = "Build and test`n0123abc" }) }
     'a passed unsigned dispatch' = @{ runs = @(New-Run $dispatch) }
     'an ordinary pass older than a signed pass' = @{ runs = @((New-Run ($signed + $later)), (New-Run)) }
     'a pass newer than a failure' = @{ runs = @((New-Run), (New-Run @{ id = 50; conclusion = 'failure'; run_started_at = '2026-12-29T09:00:00Z' })) }

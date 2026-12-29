@@ -37,6 +37,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertLessEqual({"opened", "reopened", "synchronize"}, set(CI["on"]["pull_request"]["types"]))
         self.assertIn("workflow_dispatch", CI["on"])
         self.assertIn("workflow_call", CI["on"])
+        self.assertNotIn("\n", CI["run-name"])
+        self.assertTrue(CI["run-name"].endswith("}} ${{ inputs.validation_id || github.sha }}"))
         self.assertIn("github.ref", CI["concurrency"]["group"])
         self.assertIn("github.run_id", CI["concurrency"]["group"])
         self.assertNotIn("workflow_dispatch", CI["concurrency"]["cancel-in-progress"])
