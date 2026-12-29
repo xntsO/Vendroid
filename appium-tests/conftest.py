@@ -6,6 +6,8 @@ from pathlib import Path
 from vendroid.config import Config
 from vendroid.utils import capture_failure_screen
 
+pytest_plugins = ("vendroid.fixtures",)
+
 # Keep app failures and harness failures reviewable with the in-repo frames,
 # Android screen, and logcat; omit irrelevant pytest/pluggy internals.
 _CLEAN_REPORT = pytest.StashKey()

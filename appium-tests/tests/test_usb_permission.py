@@ -1,5 +1,6 @@
 """Replay Appium setup, confirmation scrolling and delayed USB dialogs."""
 
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,10 +9,37 @@ from unittest.mock import Mock, call, patch
 from selenium.common import StaleElementReferenceException, TimeoutException
 from selenium.common.exceptions import WebDriverException
 
-from vendroid import actions, utils
+from vendroid import actions, fixtures, utils
 
 
 class AndroidSessionTest(unittest.TestCase):
+    def test_one_vm_connection_resets_the_app_before_each_case_and_quits_once(self):
+        session = Mock()
+        connect = contextmanager(fixtures.android_session.__wrapped__)
+        case = contextmanager(fixtures.driver.__wrapped__)
+        with (
+            patch.object(fixtures, "start_android_session", return_value=session) as start,
+            patch.multiple(fixtures.Config, LOGCAT_DIR=None, DISABLE_SETUP=False, DISABLE_SHUTDOWN=False),
+            connect(Mock()) as connection,
+        ):
+            for _ in range(2):
+                with case(connection, Mock()) as driver:
+                    self.assertIs(driver, session)
+            start.assert_called_once()
+            session.quit.assert_not_called()
+            self.assertEqual(2, session.terminate_app.call_count)
+            self.assertEqual(["mobile: clearApp", "mobile: startActivity"] * 2,
+                             [args[0] for args, _ in session.execute_script.call_args_list])
+        session.quit.assert_called_once()
+
+    def test_reset_failure_blocks_a_case_instead_of_reusing_stale_state(self):
+        session = Mock()
+        session.execute_script.side_effect = WebDriverException("reset failed")
+        case = contextmanager(fixtures.driver.__wrapped__)
+        with patch.multiple(fixtures.Config, LOGCAT_DIR=None, DISABLE_SETUP=False):
+            with self.assertRaisesRegex(WebDriverException, "reset failed"), case(session, Mock()):
+                self.fail("Case started with stale app state")
+
     def test_only_a_slow_settings_helper_retries_before_the_test_starts(self):
         error = WebDriverException("Appium Settings app is not running after 5000ms")
         session = Mock()
