@@ -146,7 +146,10 @@ class EvidenceTest(RunFixture):
                 files["cpu.txt"] = "model name\t: AMD EPYC 7763 64-Core Processor\n4\n"
                 # Ends 1.5 seconds after its step, as whole-second step times can show.
                 files["store-screenshots-junit.xml"] = junit(90.5, 2)
-            files["validation/lifecycle.json"] = json.dumps({"checkpoints": checkpoints})
+            report = {"checkpoints": checkpoints}
+            if bus == "xhci":
+                report["firmware_wait_seconds"] = 1.25
+            files["validation/lifecycle.json"] = json.dumps(report)
             for name, text in files.items():
                 self.write(f"{channel}-{bus}/{name}", text)
 
@@ -182,14 +185,15 @@ class EvidenceTest(RunFixture):
         self.assertEqual(benchmark.VM_JOBS, rows.keys())
         self.assertEqual(
             {"job": f"{benchmark.VM_PREFIX}preview, xhci)", "cpu": "AMD EPYC 7763 64-Core Processor, 4 CPUs",
-             "pytest": 32.0, "lifecycle": 20.5, "grub": 9.5, "grub_pairs": 2, "alpine": 12},
+             "pytest": 32.0, "lifecycle": 20.5, "grub": 9.5, "grub_pairs": 2, "alpine": 12,
+             "firmware_wait": 1.25},
             rows[f"{benchmark.VM_PREFIX}preview, xhci)"])
         uhci = rows[f"{benchmark.VM_PREFIX}stable, uhci)"]
         self.assertEqual((None, 30.0, None), (uhci["cpu"], uhci["pytest"], uhci["alpine"]))
         report = "\n".join(benchmark.render_phases(phases))
         self.assertIn("These times overlap. Do not add them.", report)
-        self.assertIn("4 CPUs | 0m 32s | 0m 20s | 0m 10s (2) | 0m 12s |", report)
-        self.assertIn("Not recorded | 0m 30s | 0m 20s | 0m 10s (2) | — |", report)
+        self.assertIn("4 CPUs | 0m 32s | 0m 20s | 0m 10s (2) | 0m 12s | 0m 01s |", report)
+        self.assertIn("Not recorded | 0m 30s | 0m 20s | 0m 10s (2) | — | — |", report)
 
     def test_evidence_must_come_from_the_tested_revision(self):
         with self.assertRaisesRegex(ValueError, "another revision"):
