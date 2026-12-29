@@ -99,8 +99,8 @@ class ValidationDrive:
         self.guest_log = guest_log
         self.attached = False
 
-    def attach(self):
-        with guest_usb_attachment(self.guest_log):
+    def attach(self, *, during_probe=None):
+        with guest_usb_attachment(self.guest_log, during_probe=during_probe):
             self.qemu.add_managed_usb_drive(self.device_id, bus=self.bus, file=self.path)
             self.attached = True
 
@@ -144,9 +144,15 @@ def validation_drive(qemu, request, validation_bus, guest_log):
             drive.detach()
 
 
-def restart_and_scan(driver):
-    driver.terminate_app(package_name)
-    driver.activate_app(package_name)
+def restart_and_scan(driver, drive=None):
+    def restart():
+        driver.terminate_app(package_name)
+        driver.activate_app(package_name)
+
+    if drive is None:  # The multi-slot reader stays connected during its rescan.
+        restart()
+    else:
+        drive.attach(during_probe=restart)
     # A cold-start accessibility query can consume the helper's default 3 s timeout.
     wait_for_element(driver, '//*[@resource-id="installVentoyCTA"]', timeout=15).click()
     app.select_first_usb_device_if_multiple(driver)
@@ -305,8 +311,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
         boots.submit("linux-boot-after-install", "linux-boot-install",
                      linux_iso=Path(os.environ["VENDROID_LINUX_BOOT_ISO"]))
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     sb_status = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
     assert sb_status.get_attribute("text") == "Secure Boot: Enabled"
@@ -319,8 +324,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     if style == "gpt":
         for damaged_copy in ("primary", "backup"):
             damage_gpt_header(drive.path, damaged_copy)
-            drive.attach()
-            restart_and_scan(driver)
+            restart_and_scan(driver, drive)
             assert_detected_version(driver, os.environ["VENTOY_VERSION"])
             complete_operation(driver, "Repair")
             drive.detach()
@@ -329,14 +333,12 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
 
     fixtures = Path(os.environ["VENDROID_PAYLOAD_FIXTURES"])
     seed_payload(drive.path, fixtures / "ventoy-1.1.15-linux.tar.gz", style)
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, "1.1.15")
     complete_operation(driver, "Update")
     drive.detach()
     verify_preserved("old-to-bundled-update")
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     drive.detach()
     record("updated-version-detected")
@@ -350,8 +352,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     # first scan. Keep Android's normal storage services running throughout.
     for _ in range(2):
         try:
-            drive.attach()
-            restart_and_scan(driver)
+            restart_and_scan(driver, drive)
             assert_detected_version(driver, NEWER_FIXTURE_VERSION)
             wait_for_element(driver, '//*[contains(@text,"Downgrade is blocked")]', timeout=30)
             button = wait_for_element(driver, '//*[@resource-id="writeImageButton"]', timeout=15)
@@ -414,8 +415,7 @@ def test_large_sparse_drive_policy(driver, validation_drive):
         result = inspect_image(drive.path, "gpt")
         with mounted_data_partition(drive.path, writable=True) as root:
             manifest = create_preservation_files(root)
-        drive.attach()
-        restart_and_scan(driver)
+        restart_and_scan(driver, drive)
         assert_detected_version(driver, os.environ["VENTOY_VERSION"])
         driver.terminate_app(package_name)
         drive.detach()
@@ -593,8 +593,7 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
     report["installed"] = inspect_image(drive.path, style)
     save()
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     clear_ventoy(driver, "ventoyClearModeExFat", "exFAT partition")
     drive.detach()
@@ -603,8 +602,7 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
     assert report["exfat"]["style"] == "mbr"
     save()
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     wait_for_element(driver, '//*[contains(@text,"already has partitions")]', timeout=30)
     assert_clear_not_offered(driver, write_enabled=False)
     report["exfat_rescan"] = "existing-partitions"
@@ -621,8 +619,7 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
     drive.detach()
     reinstalled = inspect_image(drive.path, style)
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     clear_ventoy(driver, "ventoyClearModeUnallocated", "unallocated")
     drive.detach()
@@ -630,8 +627,7 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
     report["unallocated"] = verify_cleared_unallocated(drive.path, reinstalled)
     save()
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     wait_for_element(driver, '//*[contains(@text,"Ready to install Ventoy")]', timeout=30)
     assert_clear_not_offered(driver, write_enabled=True)
     driver.terminate_app(package_name)
@@ -691,8 +687,7 @@ def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive,
             drive.path, evidence / "secure-boot-disabled", expected_secure_boot=False)
     save()
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     status_before = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
     assert status_before.get_attribute("text") == "Secure Boot: Disabled"
@@ -705,8 +700,7 @@ def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive,
     report["repaired_vtoyefi"] = inspect_image(drive.path, style, expected_secure_boot=False)["secure_boot"]
     save()
 
-    drive.attach()
-    restart_and_scan(driver)
+    restart_and_scan(driver, drive)
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     status_after = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
     assert status_after.get_attribute("text") == "Secure Boot: Disabled"

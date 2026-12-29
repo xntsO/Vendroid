@@ -98,6 +98,58 @@ class GuestUsbAttachmentTest(unittest.TestCase):
                 with utils.guest_usb_attachment(log, timeout=0):
                     raise RuntimeError("QMP failed")
 
+    def test_restart_overlaps_only_a_confirmed_attachment_and_never_shortens_the_probe(self):
+        from tests import test_qemu
+
+        for startup in (0.75, 4):
+            with self.subTest(startup=startup), tempfile.TemporaryDirectory() as directory:
+                log = Path(directory) / "test.log"
+                log.touch()
+                clock = [0.0]
+                events = []
+                driver, qemu, button = Mock(), Mock(), Mock()
+                drive = test_qemu.ValidationDrive(qemu, Path(directory) / "disk", "disk", "xhci.0", log)
+
+                def sleep(seconds):
+                    clock[0] += seconds
+                    if clock[0] == 0.25:
+                        events.append("announced")
+                        log.write_bytes(self.added)
+
+                def activate(package):
+                    events.append("restart")
+                    clock[0] += startup
+
+                driver.activate_app.side_effect = activate
+                button.click.side_effect = lambda: events.append(("select", clock[0]))
+                with (patch.object(utils.time, "sleep", side_effect=sleep),
+                      patch.object(utils.time, "monotonic", side_effect=lambda: clock[0]),
+                      patch.object(test_qemu, "wait_for_element", return_value=button),
+                      patch.object(test_qemu.app, "select_first_usb_device_if_multiple") as select,
+                      patch.object(test_qemu.app, "grant_usb_permission") as grant):
+                    test_qemu.restart_and_scan(driver, drive)
+                self.assertEqual(events, ["announced", "restart", ("select", 0.25 + max(startup, 3))])
+                qemu.add_managed_usb_drive.assert_called_once()
+                self.assertTrue(drive.attached)
+                driver.terminate_app.assert_called_once_with(test_qemu.package_name)
+                select.assert_called_once_with(driver)
+                grant.assert_called_once_with(driver)
+
+    def test_no_restart_on_timeout_and_serial_fallback_without_an_android_log(self):
+        restart = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "test.log"
+            log.touch()
+            with self.assertRaises(TimeoutError):
+                with utils.guest_usb_attachment(log, timeout=0, during_probe=restart):
+                    pass
+            restart.assert_not_called()
+        with patch.object(utils.time, "sleep", side_effect=lambda seconds: restart.assert_not_called()) as pause:
+            with utils.guest_usb_attachment(None, during_probe=restart):
+                pass
+        pause.assert_called_once_with(3)
+        restart.assert_called_once_with()
+
 
 class CaptureSettingsTest(unittest.TestCase):
     def test_restore_both_explicit_and_unset_indicators(self):

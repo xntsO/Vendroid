@@ -46,7 +46,7 @@ def verify_guest_crash(root: Path):
         raise ValueError("Expected one lost connection followed by an offline guest")
     message = failures[0].get("message", "")
     function = re.escape(case.partition("[")[0])
-    frame = rf"^  tests/test_qemu\.py:\d+ in {function}\n +restart_and_scan\(driver\)$"
+    frame = rf"^  tests/test_qemu\.py:\d+ in {function}\n +restart_and_scan\(driver(?:, drive)?\)$"
     if not message.startswith(DISCONNECT) or not re.search(frame, message, re.MULTILINE):
         raise ValueError("Failure did not occur during the post-write rescan")
     lifecycle_complete = seen = False
