@@ -128,21 +128,33 @@ def assert_secure_boot_toggle_locked(driver: Remote):
     assert sb_switch.get_attribute("enabled") == "false", "Secure Boot toggle must stay locked outside Preview"
 
 
+_USB_SELECTION_XPATH = '//*[@resource-id="writeImageButton" or @resource-id="usbDeviceListItem"]'
+
+
 def select_first_usb_device_if_multiple(driver: Remote, timeout: int = 15):
     selected = False
 
     def select_or_confirm(current: Remote):
         nonlocal selected
-        if any(element.is_displayed() for element in current.find_elements(
-            "xpath", '//*[@resource-id="writeImageButton"]',
-        )):
-            return True
-        if not selected:
-            for row in current.find_elements("xpath", '//*[@resource-id="usbDeviceListItem"]'):
-                if row.is_displayed() and row.get_attribute("enabled") == "true":
-                    row.click()
-                    selected = True
-                    break
+        if selected:
+            return any(
+                element.is_displayed()
+                for element in current.find_elements("xpath", '//*[@resource-id="writeImageButton"]')
+            )
+        rows = []
+        for element in current.find_elements("xpath", _USB_SELECTION_XPATH):
+            if not element.is_displayed():
+                continue
+            resource_id = element.get_attribute("resource-id")
+            if resource_id == "writeImageButton":
+                return True
+            if resource_id == "usbDeviceListItem":
+                rows.append(element)
+        for row in rows:
+            if row.get_attribute("enabled") == "true":
+                row.click()
+                selected = True
+                break
         return False
 
     get_wait(driver, timeout).until(select_or_confirm)
@@ -156,36 +168,49 @@ def grant_usb_permission(driver: Remote):
     get_wait(driver, 15).until(_complete_usb_permission)
 
 
-_POST_SCAN_CONTROL_XPATH = (
-    '//*[@resource-id="ventoyInstallPartitionStyleButton" '
-    'or @resource-id="ventoySecureBootStatus" '
-    'or @resource-id="ventoyClearButton" '
-    'or @resource-id="ventoyRequiresPreview"]'
+_POST_SCAN_CONTROL_TAGS = (
+    "ventoyInstallPartitionStyleButton",
+    "ventoySecureBootStatus",
+    "ventoyClearButton",
+    "ventoyRequiresPreview",
+)
+_PERMISSION_DIALOG_OK_PREDICATE = (
+    '@package="com.android.systemui" and @resource-id="android:id/button1" and @text="OK"'
+)
+# Combine grant confirmation, enabled footer, post-scan controls, and the system
+# dialog into one accessibility tree query per poll.
+_USB_PERMISSION_STATE_XPATH = (
+    '//*[@content-desc="Permission granted" '
+    'or @resource-id="writeImageButton" '
+    + "".join(f'or @resource-id="{tag}" ' for tag in _POST_SCAN_CONTROL_TAGS)
+    + f'or ({_PERMISSION_DIALOG_OK_PREDICATE})]'
 )
 
 
 def _complete_usb_permission(driver: Remote) -> bool:
-    if any(element.is_displayed() for element in driver.find_elements(
-        "xpath", '//*[@content-desc="Permission granted"]',
-    )):
-        return True
-    # The ready card can move the grant checkmark below the scroll viewport.
-    # This fixed footer action also requires hasUsbPermission in the app.
-    if any(element.is_displayed() and element.get_attribute("enabled") == "true"
-           for element in driver.find_elements("xpath", '//*[@resource-id="writeImageButton"]')):
-        return True
-    # These controls appear only after a permission-backed USB scan succeeds.
-    # Large drives still require GPT selection and newer Ventoy installs block
-    # the primary footer action, while the extra Secure Boot status line can
-    # push the permission checkmark below the scroll viewport.
-    if any(element.is_displayed() for element in driver.find_elements(
-        "xpath", _POST_SCAN_CONTROL_XPATH,
-    )):
-        return True
-    for button in driver.find_elements(
-        "xpath", '//*[@package="com.android.systemui" and @resource-id="android:id/button1" and @text="OK"]',
-    ):
-        if button.is_displayed() and button.get_attribute("enabled") == "true":
+    dialog_buttons = []
+    for element in driver.find_elements("xpath", _USB_PERMISSION_STATE_XPATH):
+        if not element.is_displayed():
+            continue
+        resource_id = element.get_attribute("resource-id")
+        # Post-scan controls appear only after a permission-backed USB scan succeeds,
+        # covering large drives and newer Ventoy installs where the footer stays disabled
+        # or the grant checkmark scrolls out of the accessibility viewport.
+        if resource_id in _POST_SCAN_CONTROL_TAGS:
+            return True
+        # The ready card can move the grant checkmark below the scroll viewport.
+        # This fixed footer action also requires hasUsbPermission in the app.
+        if resource_id == "writeImageButton":
+            if element.get_attribute("enabled") == "true":
+                return True
+            continue
+        if resource_id == "android:id/button1":
+            dialog_buttons.append(element)
+            continue
+        if element.get_attribute("content-desc") == "Permission granted":
+            return True
+    for button in dialog_buttons:
+        if button.get_attribute("enabled") == "true":
             button.click()
             break
     return False
@@ -208,5 +233,13 @@ def skip_lay_flat_sheet(driver: Remote):
     lay_flat_skip_btn.click()
 
 
+SUCCESS_POLL_SECONDS = 2.0
+
+
 def wait_for_success(driver: Remote, timeout: int = 120):
-    wait_for_element(driver, '//android.widget.TextView[@resource-id="success_write_title"]', timeout=timeout)
+    wait_for_element(
+        driver,
+        '//android.widget.TextView[@resource-id="success_write_title"]',
+        timeout=timeout,
+        poll_frequency=SUCCESS_POLL_SECONDS,
+    )
