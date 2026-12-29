@@ -1,14 +1,18 @@
 """Reject incomplete evidence and produce a compact GitHub Actions summary."""
 
 import argparse
+from html import escape
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 # The CLI runs from the repository root; the shared profiles live in appium-tests.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from vendroid.android_evidence import VARIANTS, check_apk_reports, check_lint, check_unit_tests
+from vendroid.ci_evidence import check_vm_evidence
 from vendroid.firmware_validation import (
     BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
 )
@@ -286,7 +290,7 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                         f"{'Pass' if lifecycle_ok else 'FAIL / incomplete'} | {' | '.join(storage_results)} | "
                         f"{secure_result} |")
     passed = passed and len(commits) == 1
-    rows.extend(["", f"Overall: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
+    rows.extend(["", f"Storage and firmware: {'PASS' if passed else 'FAIL / incomplete evidence'}", "",
                  "All results above use virtual disks and emulated firmware. Secure Boot runs only in QEMU's OVMF "
                  "with Microsoft keys and a pre-enrolled MokList, not vendor firmware or MokManager enrollment. They do "
                  "not establish physical USB, phone/tablet, or arbitrary OS compatibility. The optimized GPT candidate "
@@ -295,12 +299,64 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
     return "\n".join(rows) + "\n", passed
 
 
+def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: str,
+                 ventoy_version: str) -> tuple[str, bool]:
+    storage, passed = summarize(root, expected_commit=commit, base_version=base_version)
+    rows = [storage, "## Android and installed APKs", ""]
+    failures = []
+
+    def review(label, check, *args, **kwargs):
+        try:
+            return check(*args, **kwargs)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, ET.ParseError) as error:
+            # Treat artifact content as data, never as a command or Markdown.
+            detail = escape(" ".join(str(error).split())[:280])
+            failures.append(f"- {label} — <code>{detail}</code>")
+            return None
+
+    debug = root / "android-verification-reports"
+    unit_tests = review("Unit tests", check_unit_tests, debug / "test-results/testFossDebugUnitTest")
+    warnings = review("Lint", check_lint, debug / "reports/lint-results-fossDebug.xml")
+    if unit_tests is not None:
+        rows.append(f"- {unit_tests} unit tests passed, none skipped.")
+    if warnings is not None:
+        rows.append(f"- Lint passed with {warnings} warnings.")
+    apk_args = {"commit": commit, "ventoy_version": ventoy_version}
+    if review("Debug APK", check_apk_reports, debug / "reports", "debug", **apk_args):
+        rows.append("- Debug APK passed native library and licensing checks.")
+    rows.extend(["", "| Verified APK | USB | Passed | Lifecycle | Other tests | SHA-256 prefix |",
+                 "|---|---|---:|---:|---:|---|"])
+    for channel, profile in PROFILES.items():
+        reports = root / f"android-apk-verification-reports-{channel}"
+        digest = review(f"{channel} APK", check_apk_reports, reports, VARIANTS[channel], **apk_args)
+        if not digest:
+            continue
+        for bus in ("uhci", "xhci"):
+            timings = review(f"{channel} {bus}", check_vm_evidence, root / f"qemu-diagnostics-{channel}-{bus}",
+                             profile, bus, commit=commit, base_version=base_version,
+                             version_code=version_code, apk_sha256=digest)
+            if timings:
+                lifecycle = timings["test_ventoy_lifecycle_and_firmware"]
+                rows.append(f"| {channel} | {bus} | {len(timings)} | {lifecycle:.1f}s | "
+                            f"{sum(timings.values()) - lifecycle:.1f}s | <code>{digest[:12]}</code> |")
+    if failures:
+        rows.extend(["", "### Missing or invalid evidence", "", *failures])
+    passed = passed and not failures
+    rows.extend(["", f"**Evidence {'passed' if passed else 'failed or incomplete'}.**"])
+    return "\n".join(rows) + "\n", passed
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
-    summary, passed = summarize(args.root)
-    print(summary)
+    summary, passed = summarize_ci(
+        args.root, commit=os.environ["GITHUB_SHA"], base_version=os.environ["VENDROID_VERSION"],
+        version_code=os.environ["VENDROID_VERSION_CODE"], ventoy_version=os.environ["VENTOY_VERSION"],
+    )
+    # Preserve the Markdown in the summary without interpreting artifact content as log commands.
+    for line in summary.splitlines():
+        print(f"| {line}")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
             output.write(summary)

@@ -189,6 +189,37 @@ class ValidationSummaryTest(unittest.TestCase):
         self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | "
                       "Not scheduled | Not scheduled |\n", text)
 
+    def test_complete_storage_reports_alone_are_insufficient_for_ci(self):
+        text, passed = summary.summarize_ci(self.root, commit=COMMIT, base_version=VERSION,
+                                            version_code="40", ventoy_version="1.1.18")
+        self.assertFalse(passed)
+        self.assertIn("Storage and firmware: PASS", text)
+        self.assertIn("Missing or invalid evidence", text)
+        for label in ("Debug APK", "Unit tests", "Lint", "preview APK", "stable APK", "gpt-candidate APK"):
+            self.assertIn(label, text)
+
+    def test_summary_checks_both_installations_against_the_verified_hash_for_each_variant(self):
+        hashes = {variant: str(i) * 64 for i, variant in enumerate(["debug", "optimized", "preview", "gptCandidate"])}
+        with (mock.patch.object(summary, "check_unit_tests", return_value=295),
+              mock.patch.object(summary, "check_lint", return_value=0),
+              mock.patch.object(summary, "check_apk_reports", side_effect=lambda _, variant, **kw: hashes[variant]),
+              mock.patch.object(summary, "check_vm_evidence") as vm):
+            vm.return_value = {"test_ventoy_lifecycle_and_firmware": 21, "other": 9}
+            args = dict(commit=COMMIT, base_version=VERSION, version_code="40", ventoy_version="1.1.18")
+            text, passed = summary.summarize_ci(self.root, **args)
+            self.assertTrue(passed)
+            self.assertIn("295 unit tests passed", text)
+            self.assertEqual(vm.call_count, 6)
+            for channel, variant in summary.VARIANTS.items():
+                for bus in ("uhci", "xhci"):
+                    vm.assert_any_call(self.root / f"qemu-diagnostics-{channel}-{bus}",
+                                       summary.PROFILES[channel], bus, commit=COMMIT, base_version=VERSION,
+                                       version_code="40", apk_sha256=hashes[variant])
+            vm.side_effect = ValueError("bad report\n::error::<br>")
+            text, passed = summary.summarize_ci(self.root, **args)
+            self.assertFalse(passed)
+            self.assertIn("bad report ::error::&lt;br&gt;", text)
+
     def test_missing_candidate_lifecycle_blocks_validation(self):
         self.path("lifecycle.json").unlink()
         self.assertFalse(self.result()[1])
