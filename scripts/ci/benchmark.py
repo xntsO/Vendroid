@@ -14,7 +14,13 @@ import subprocess
 WORKFLOW = "build-test-debug.yml"
 GATE = "Validate collected evidence"
 VM_PREFIX = "Appium tests in QEMU ("
-BUILD_PREFIX = "Build optimized, beta, and GPT candidate APKs"
+LEGACY_BUILD = "Build optimized, beta, and GPT candidate APKs"
+PREPARE = "Prepare checked Android inputs"
+CHANNELS = ("stable", "preview", "gpt-candidate")
+APK_JOBS = {f"Build test APK ({channel})" for channel in CHANNELS}
+VM_JOBS = {f"{VM_PREFIX}{channel}, {bus})" for channel in CHANNELS for bus in ("uhci", "xhci")}
+OTHER_REQUIRED = {"Unit tests, lint, and debug build", "Verify disk inspector and build boot probe",
+                  "Verify third-party source for releases"}
 BASELINE = Path(__file__).with_name("baseline.json")
 METRICS = {
     "ready": "Validation inputs ready",
@@ -69,10 +75,16 @@ def measure(run, jobs, *, live=False):
                 {GATE, "Signed Vendroid APK", "Encrypt existing signing key for Google Play"}]
     if any(job["conclusion"] != "success" for job in upstream):
         raise ValueError("Validation jobs did not all succeed")
-    builds = [job for job in upstream if job["name"] == BUILD_PREFIX or job["name"].startswith("Build test APK (")]
+    names = {job["name"] for job in upstream}
+    if len(names) != len(upstream) or not VM_JOBS | OTHER_REQUIRED <= names:
+        raise ValueError("Duplicate or incomplete validation matrix")
+    # Time the entire path, including the shared native preparation now done in
+    # a separate job. The previous single job included that work.
+    build_names = {LEGACY_BUILD} if LEGACY_BUILD in names else APK_JOBS | {PREPARE}
+    if names & (APK_JOBS | {PREPARE, LEGACY_BUILD}) != build_names:
+        raise ValueError("Incomplete or mixed APK build matrix")
+    builds = [job for job in upstream if job["name"] in build_names]
     vms = [job for job in upstream if job["name"].startswith(VM_PREFIX)]
-    if not builds or len(vms) < 6:
-        raise ValueError("Incomplete build or USB matrix")
     start = run["created_at"]
     result = {
         "id": run["id"], "event": run["event"], "head_sha": run["head_sha"],
