@@ -47,9 +47,12 @@ GRUB
 # Let mkrescue discover both platform directories; -d would restrict it to one.
 # Copy only the rescue modules and their dependencies so the ISO fits the small
 # CI data partition. No kernels, fonts, themes, or full GRUB module collection.
-grub-mkrescue --modules="normal echo terminal serial halt" \
+# Rescue GRUB also auto-loads these partition parsers before reading grub.cfg.
+# Without them every UEFI console logs eight missing-module errors.
+partition_modules="part_acorn part_amiga part_bsd part_dfly part_dvh part_plan part_sun part_sunpc"
+grub-mkrescue --modules="normal echo terminal serial halt $partition_modules" \
     --fonts="" --themes="" --locales="" \
-    --install-modules="normal serial halt echo iso9660 fat part_gpt part_msdos search search_fs_file search_fs_uuid" \
+    --install-modules="normal serial halt echo iso9660 fat part_gpt part_msdos search search_fs_file search_fs_uuid $partition_modules" \
     --output="$work_dir/probe.iso" "$work_dir/iso"
 test -s "$work_dir/probe.iso"
 mv -f -- "$work_dir/probe.iso" "$output_iso"

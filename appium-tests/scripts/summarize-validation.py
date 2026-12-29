@@ -51,6 +51,12 @@ def identity_matches(report, profile, controller, commit, base_version):
             report.get("usb_bus") == f"{controller}.0" and report.get("passed") is True)
 
 
+def clean_probe(lines, firmware):
+    return (BOOT_MARKER in lines and f"VENDROID_CI_BOOT_FIRMWARE={firmware}" in lines
+            and not any("error: file" in line and "/boot/grub/" in line and ".mod" in line
+                        and "not found" in line for line in lines))
+
+
 def boot_passed(boot, evidence, directory):
     reports = list((evidence / directory).glob("firmware-*/report.json"))
     if len(reports) != 1 or read_report(reports[0]) != boot or boot.get("passed") is not True:
@@ -61,7 +67,7 @@ def boot_passed(boot, evidence, directory):
             return False
         lines = (reports[0].parent / mode / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
         firmware = "pc" if mode == "bios" else "efi"
-        if BOOT_MARKER not in lines or f"VENDROID_CI_BOOT_FIRMWARE={firmware}" not in lines:
+        if not clean_probe(lines, firmware):
             return False
     return True
 
@@ -184,7 +190,7 @@ def secure_boot_passed(report, profile, controller, commit, base_version, eviden
     # Re-read both guest consoles instead of trusting the recorded flags.
     run = reports[0].parent
     lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    if BOOT_MARKER not in lines or "VENDROID_CI_BOOT_FIRMWARE=efi" not in lines:
+    if not clean_probe(lines, "efi"):
         return False
     refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
     return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
@@ -216,7 +222,7 @@ def secure_boot_policy_passed(report, profile, controller, commit, base_version,
         return False
     run = reports[0].parent
     lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    if BOOT_MARKER not in lines or "VENDROID_CI_BOOT_FIRMWARE=efi" not in lines:
+    if not clean_probe(lines, "efi"):
         return False
     refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
     return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
