@@ -4,17 +4,19 @@ The owner has one physical USB drive. Routine regression checks run in GitHub Ac
 
 ## One command
 
-From the checkout, with GitHub CLI signed in:
+PRs targeting `main` or `release/*` start full validation on opening, reopening and each new commit. Pushes to those branches also run automatically. A newer commit supersedes an older check on that PR or branch. Manual requests and signing run independently. No command is needed to start a PR check.
+
+For a pushed branch, sign into GitHub CLI and run the following from the checkout.
 
 ```powershell
 .\scripts\verify.ps1 -Wait
 ```
 
-This dispatches the build-and-test workflow on `main`, waits for its result, and prints the evidence download command. Before merge, pass `-Ref <pushed-branch>` to validate that branch. Omit `-Wait` to return immediately, or use `-RunId 123456 -Wait` to follow an existing run. The selected remote branch must contain this workflow revision. The script does not push local changes, build locally, or access a physical USB drive.
+The default is `main`. Use `-Ref <pushed-branch>` to check a different remote branch. The script resolves its SHA, follows an unsigned run already testing that revision or reuses a completed first attempt. Reuse requires the evidence gate to have passed, both signing jobs to have been skipped and all 14 required artifacts to be unexpired. A later failure or cancellation prevents falling back to an older pass. PRs test a merge revision and never substitute for an exact branch check.
 
-Pull requests to main and main pushes run the same checks automatically. Tag signing remains separate.
+With no usable result, the script dispatches a new validation. Lookup errors stop the command so an outage cannot cause unnecessary builds. Use `-Fresh` to force a new run, omit `-Wait` to return immediately or supply `-RunId 123456 -Wait` to follow an existing run. The printed commit identifies what was tested. Unpushed edits are excluded. No local build or physical USB operation occurs.
 
-To build a signed GPT candidate after automatic validation passes, use:
+A signed GPT candidate always starts a fresh validation. Signing follows a successful gate.
 
 ```powershell
 .\scripts\verify.ps1 -Ref <pushed-branch> -SignedCandidate -Wait
@@ -24,9 +26,29 @@ This requires the existing release-signing secrets and uploads an APK with check
 
 The signed 0.2.0 stable APK used code 39. Code 40 is planned for `0.3.0-beta.1`. Every distinct distributed APK consumes its version code, including a candidate sent for a phone check. Update the [version ledger](google-play.md#version-codes-and-upgrades) and `VENDROID_HIGHEST_DISTRIBUTED_CODE` after distribution. Record the actual metadata in the [0.3.0 evidence record](release-evidence/0.3.0.md).
 
+## Measuring CI
+
+Open **Validate collected evidence** in a successful Actions run. The performance section compares the time to all required inputs, initial queue delay, the entire APK build stage, the slowest VM and summed runner time against [eight successful first attempts](../scripts/ci/baseline.json). It also shows job and step durations. The `vendroid-ci-timings` artifact retains the raw measurements for 30 days. Missing timing data never excuses a failed test or blocks an otherwise valid release.
+
+Use Python 3.11+ and authenticated GitHub CLI for read-only reporting. These commands fetch run metadata without building the app or starting a runner.
+
+```sh
+python scripts/ci/benchmark.py --recent 8 --output recent.json
+python scripts/ci/benchmark.py --run 52602960193 49589589806 --output comparison.json
+gh run download 52602960193 -R xntsO/Vendroid -p 'qemu-diagnostics-*' -D validation-52602960193
+python scripts/ci/benchmark.py --run 52602960193 --evidence validation-52602960193
+```
+
+`--recent` samples successful PRs and pushes to main. Explicit IDs select completed runs. Reruns, partial matrices and failed checks are excluded from performance claims. Use `--save-baseline <new-file>` to prepare a replacement for review. Keep the reference fixed during experiments. Use `--evidence` with a single run and its own extracted diagnostics to include the runner CPU, pytest time and boot pairs for each VM. The reporter checks the six recorded run IDs, commit and step times. Early archives predate these IDs. For those PRs, only the test timestamps tie the reported merge revision to a finished run.
+
+The sample median and nearest-rank p90 describe the supplied runs, so a single sample cannot establish a trend.
+
+Elapsed time starts at the GitHub trigger. The live comparison ends when the last required upstream job finishes. A completed run also reports total wall time. Runner time sums the upstream jobs, including parallel work. It excludes the evidence review and signing and differs from billed minutes. APK time includes shared preparation. Pytest, individual tests and overlapping boots measure nested work and must not be added together. Compare similar coverage, runner CPUs and cache state. A lookup of an existing result measures response time and avoids a duplicate build.
+
 ## Automated evidence
 
-- Android debug, optimized, beta (the internal Preview build type), and GPT candidate builds, existing unit tests, and lint. The beta uses the same Vendroid package and an optimized non-debuggable build.
+- Debug, optimized, beta (Preview) and GPT candidate APKs share one checked native rebuild and one pinned payload within the run. Three optimized builds run in parallel with the debug build, unit tests and lint. Each build verifies its own packaged libraries, licenses and notices. Signing and Play distribution prepare their own inputs.
+- Each APK uses UHCI and xHCI for lifecycle and mirror checks. The controller-independent language and home-screen suites run once per APK on UHCI. Stable and Preview xHCI also collect optional store screenshots. The shared boot probe and pinned USB fixtures are prepared once and checked against the tested revision and hashes before use.
 - Independent disk-image verifier tests, including invalid layout/CRC rejection.
 - Fifty immediate virtual-USB reconnect cycles and five multi-slot reader attach/detach cycles check QEMU image cleanup without Android. A failed reader setup must also release its image nodes.
 - USB card readers on xHCI. Each channel sees three equal-capacity cards and skips the empty optical slot. Appium switches from Slot 2 (LUN 1) to Slot 3 (LUN 2), checks that the warning and selector agree on the slot and capacity, then installs that channel's layout. It reopens the reader and cancels Clear Ventoy on Slot 3 after checking the warning. In `card-reader.json`, check that the selected image still has Ventoy and both neighboring cards kept their original hashes.
@@ -50,7 +72,9 @@ The signed 0.2.0 stable APK used code 39. Code 40 is planned for `0.3.0-beta.1`.
 
 The old/new payload archives are pinned by version and SHA-256 from the upstream release assets. Update fixtures deliberately when the bundled version changes. The boot ISO is built in CI from Ubuntu GRUB packages and is a chainloading probe, not proof that every operating-system ISO works. The Alpine ISO is a test-only download, pinned by version and SHA-256 and never packaged. Ventoy's `conf_replace` plugin replaces only its GRUB entry, used under UEFI, and its ISOLINUX entry, used under BIOS, to add a serial console; the ISO itself is unchanged. Alpine's smaller `virt` ISO cannot be used: its kernel lacks what Ventoy's hook needs to mount the boot media. That boot uses KVM when the runner exposes it, otherwise TCG with a 600-second budget per firmware. One distribution passing does not prove that others boot. The other OVMF tests run without Secure Boot. The Secure Boot check uses emulated firmware and a pre-enrolled `MokList`, not vendor firmware or MokManager's enrollment and reboot, and boots only the x64 chain and the GRUB probe. The probe embeds every GRUB module its configuration uses, because GRUB's Secure Boot lockdown refuses unsigned modules from the ISO.
 
-The disk image is detached from QEMU and its block backend released before host inspection, filesystem mounting, or intentional corruption. Helpers accept regular image files, not physical block devices. Firmware checks use disposable snapshot writes and no network.
+Before host inspection, copying, mounting or intentional corruption, CI removes the virtual disk and its QEMU block backend. Only regular images are accepted. Secure Boot checks run on the detached image. At each ordinary boot checkpoint, the harness verifies a private sparse copy against the original SHA-256 before Android can use the original again. The Linux copy receives the pinned ISO only after this comparison. Its starting hash must match the install probe. The separate 3 TiB drive never enters the boot queue.
+
+Each runner boots one BIOS/UEFI pair at a time, using separate overlays, sockets, logs and flash variables. Boots have no network and use KVM when available. Android can continue on the original disk during these boots. The test joins every queued result before passing. Failure cancels outstanding work and cleans up private copies.
 
 Android's normal storage services remain running. Bliss OS mounts GPT's VTOYEFI partition and runs `fsck_msdos`, so an entire-image hash can change independently of Vendroid. The downgrade gate checks the disabled action, newer version after reconnection, first MiB boot-region hash, partition metadata, and ordinary file hashes. Full-image hashes are retained as diagnostics. This does not prove zero I/O writes or unchanged VTOYEFI filesystem bytes. No ADB root or service shutdown is required.
 
@@ -72,9 +96,9 @@ Every APK and Play bundle must also pass `scripts/licenses/verify_apk.py`. It re
 
 ## Read the result
 
-GitHub keeps build reports and USB evidence for 30 days. Download `vendroid-third-party-source` within five days for a branch or PR run, or 30 days for a tag run. Check APKs, unit and lint reports, JUnit, package metadata, hashes, and the tested commit. In each of the six `qemu-diagnostics-<channel>-<controller>` artifacts, check `commit.txt`, the package and partition style in `validation/lifecycle.json`, and the boot logs. For xHCI also review `large-drive.json`, `clear-ventoy.json`, `card-reader.json`, `secure-boot.json`, and `secure-boot-policy.json` under `validation/`.
+Start with **Validate collected evidence** for the current PR revision. The gate checks all upstream job results, the Gradle XML inventory, test counts, lint errors, native provenance and per-APK license reports. It links the verified APK hash to the installed package, version code, version name, commit, required JUnit cases and storage reports on both controllers. Unexpected skips, absent evidence, boot log mismatches and failures block a pass. For a missing, cancelled, incomplete or failed required check, keep the PR open. Ordinary PRs skip signing.
 
-A missing final `passed: true`, a missing expected report, or a failure in the workflow or JUnit blocks a pass. Earlier successful checkpoints do not override a later failure. An ordinary PR skips signed distribution. An explicitly requested signed-candidate job must pass.
+GitHub keeps the debug reports in `android-verification-reports`, the three optimized reports in `android-apk-verification-reports-<channel>`, and the six USB results in `qemu-diagnostics-<channel>-<controller>` for 30 days. For a failure, inspect the named channel's `junit.xml`, `validation/lifecycle.json`, checkpoint consoles and storage reports. The separate `vendroid-third-party-source` artifact lasts five days for branches and PRs and 30 days for tags. Its expiry also ends eligibility for reuse.
 
 Failed Android tests also attempt to save a screenshot and UI XML under `validation/failure-screens/`. Firmware failures save a QEMU screen capture when available. Logs remain available if screen capture fails.
 
