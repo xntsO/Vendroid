@@ -214,7 +214,9 @@ class WorkflowTest(unittest.TestCase):
                     self.assertIn("--speed-time 10", attempts[0])
                     self.assertTrue(all(line.endswith("/" + filename) for line in attempts))
                 if count == 2:
+                    self.assertIn("--max-time 600", attempts[1])
                     self.assertIn("--retry 3", attempts[1])
+                    self.assertIn("--retry-max-time 300", attempts[1])
                     self.assertNotIn("--speed-limit", attempts[1])
 
     def test_background_installations_are_joined_before_use(self):
