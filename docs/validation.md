@@ -34,9 +34,9 @@ Use Python 3.11+ and authenticated GitHub CLI for read-only reporting. These com
 
 ```sh
 python scripts/ci/benchmark.py --recent 8 --output recent.json
-python scripts/ci/benchmark.py --run 52602960193 49589589806 --output comparison.json
-gh run download 52602960193 -R xntsO/Vendroid -p 'qemu-diagnostics-*' -D validation-52602960193
-python scripts/ci/benchmark.py --run 52602960193 --evidence validation-52602960193
+python scripts/ci/benchmark.py --run 52615188431 52614068844 --output comparison.json
+gh run download 52615188431 -R xntsO/Vendroid -p 'qemu-diagnostics-*' -D validation-52615188431
+python scripts/ci/benchmark.py --run 52615188431 --evidence validation-52615188431
 ```
 
 `--recent` samples successful PRs and pushes to main. Explicit IDs select completed runs. Reruns, partial matrices and failed checks are excluded from performance claims. Use `--save-baseline <new-file>` to prepare a replacement for review. Keep the reference fixed during experiments. Use `--evidence` with a single run and its own extracted diagnostics to include the runner CPU, pytest time and boot pairs for each VM. The reporter checks the six recorded run IDs, commit and step times. Early archives predate these IDs. For those PRs, only the test timestamps tie the reported merge revision to a finished run.
@@ -100,6 +100,8 @@ Every APK and Play bundle must also pass `scripts/licenses/verify_apk.py`. It re
 Start with **Validate collected evidence** for the current PR revision. The gate checks all upstream job results, the Gradle XML inventory, test counts, lint errors, native provenance and per-APK license reports. It links the verified APK hash to the installed package, version code, version name, commit, required JUnit cases and storage reports on both controllers. Unexpected skips, absent evidence, boot log mismatches and failures block a pass. For a missing, cancelled, incomplete or failed required check, keep the PR open. Ordinary PRs skip signing.
 
 GitHub keeps the debug reports in `android-verification-reports`, the three optimized reports in `android-apk-verification-reports-<channel>`, and the six USB results in `qemu-diagnostics-<channel>-<controller>` for 30 days. For a failure, inspect the named channel's `junit.xml`, `validation/lifecycle.json`, checkpoint consoles and storage reports. The separate `vendroid-third-party-source` artifact lasts five days for branches and PRs and 30 days for tags. Its expiry also ends eligibility for reuse.
+
+For an isolated runner or download failure on an unchanged revision, save any diagnostics you need before rerunning that job in Actions. The retried job replaces its own artifacts and GitHub reruns its dependents. For example, retrying one USB job leaves the other five intact and runs **Validate collected evidence** again. Check the new gate result. A retry can combine several attempts, so `verify.ps1` never reuses it and the benchmark excludes it. Any existing timing artifact still describes the first attempt.
 
 Failed Android tests also attempt to save a screenshot and UI XML under `validation/failure-screens/`. Firmware failures save a QEMU screen capture when available. Logs remain available if screen capture fails.
 
