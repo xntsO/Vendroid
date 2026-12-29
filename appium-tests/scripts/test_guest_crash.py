@@ -154,11 +154,13 @@ class GuestCrashTest(unittest.TestCase):
         path = self.root / "junit.xml"
         original = path.read_text()
         reset = "pm clear io.github.xntso.vendroid"
-        for detail in ("timed out after 20000ms", "error: closed", "device not found", "Can't find service: package"):
+        for detail in ("timed out after 20000ms", "error: closed", "device not found",
+                       "adb: device 'localhost:5556' not found", "Can't find service: package"):
             with self.subTest(detail=detail):
                 path.write_text(original.replace("pm clear; Command output: adb: device offline", f"{reset} {detail}"))
                 verify_guest_crash(self.root)
-        for command in ("write image timed out after 20000ms", f"{reset} permission denied"):
+        for command in ("write image timed out after 20000ms", f"{reset} permission denied",
+                        f"{reset} adb: device 'another-device' not found"):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 path.write_text(original.replace("pm clear; Command output: adb: device offline", command))
                 verify_guest_crash(self.root)
