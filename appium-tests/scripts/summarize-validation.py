@@ -267,6 +267,8 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                     original = directory / "guest-crash/validation"
                     lifecycle_ok = lifecycle_ok and lifecycle_passed(
                         read_report(original / "lifecycle.json"), profile, controller, commit, base_version, original,
+                    ) and secure_boot_passed(
+                        read_report(original / SECURE_BOOT_REPORT), profile, controller, commit, base_version, original,
                     )
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 lifecycle_ok = False

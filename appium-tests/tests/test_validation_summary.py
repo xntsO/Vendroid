@@ -197,8 +197,12 @@ class ValidationSummaryTest(unittest.TestCase):
         original = evidence.parent / "guest-crash/validation"
         shutil.copytree(evidence, original)
         self.assertTrue(self.result()[1])
-        (original / "boot-install/firmware-fixture/uefi/serial.log").unlink()
-        self.assertFalse(self.result()[1])
+        for name in ("boot-install/firmware-fixture/uefi/serial.log",
+                     "secure-boot/secureboot-fixture/positive/serial.log", "secure-boot.json"):
+            with self.subTest(name=name):
+                (original / name).unlink()
+                self.assertFalse(self.result()[1])
+                shutil.copyfile(evidence / name, original / name)
 
     def test_complete_storage_reports_alone_are_insufficient_for_ci(self):
         text, passed = summary.summarize_ci(self.root, commit=COMMIT, base_version=VERSION,

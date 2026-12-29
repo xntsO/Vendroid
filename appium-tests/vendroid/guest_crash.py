@@ -6,17 +6,15 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-from vendroid.validation_profiles import LARGE_DRIVE_BYTES
-
-
-RESCAN = f"test_large_sparse_drive_policy[{LARGE_DRIVE_BYTES}]"
+TEST_NAME = re.compile(r"test_[a-z0-9_]+(?:\[\d+\])?")
+LIFECYCLE = "test_ventoy_lifecycle_and_firmware"
 DISCONNECT = ("WebDriverException: Message: Could not proxy command to the remote server. "
               "Original error: socket hang up")
 
 
 def note_disconnect(logs: Path, case: str):
     """Bound the log at the failed call, before screenshots, teardown and later cases."""
-    if case == RESCAN:
+    if TEST_NAME.fullmatch(case) and case != LIFECYCLE:
         size = (logs / f"{case}.log").stat().st_size
         (logs / "disconnect.txt").write_text(f"{case}\n{size}\n", encoding="utf-8")
 
@@ -37,7 +35,7 @@ def verify_guest_crash(root: Path):
     """Require the original evidence again at the gate. An ADB timeout alone never qualifies."""
     logs = root / "logcat"
     case, offset = (logs / "disconnect.txt").read_text(encoding="utf-8").splitlines()
-    if case != RESCAN:
+    if not TEST_NAME.fullmatch(case) or case == LIFECYCLE:
         raise ValueError("Unexpected test for a Bliss rescan failure")
     suite, = ET.parse(root / "junit.xml").getroot().findall("testsuite")
     failures = suite.findall(".//failure")
@@ -47,31 +45,44 @@ def verify_guest_crash(root: Path):
             or not any("adb: device offline" in e.get("message", "") for e in errors)):
         raise ValueError("Expected one lost connection followed by an offline guest")
     message = failures[0].get("message", "")
-    if not message.startswith(DISCONNECT) or "restart_and_scan(driver)" not in message:
+    function = re.escape(case.partition("[")[0])
+    frame = rf"^  tests/test_qemu\.py:\d+ in {function}\n +restart_and_scan\(driver\)$"
+    if not message.startswith(DISCONNECT) or not re.search(frame, message, re.MULTILINE):
         raise ValueError("Failure did not occur during the post-write rescan")
-    seen = False
+    lifecycle_complete = seen = False
     for test in suite.findall("testcase"):
+        if test.get("classname") != "tests.test_qemu":
+            raise ValueError("Unexpected suite for a Bliss guest replacement")
+        if test.get("name") == LIFECYCLE and not seen:
+            lifecycle_complete = test.find("failure") is None and test.find("error") is None
         same = test.get("name") == case
         if test.find("failure") is not None:
-            seen = same
+            seen = same and lifecycle_complete
         for error in test.findall("error"):
             if not seen or not _transport_error(error.get("message", ""), same):
                 raise ValueError("Unexpected test or cleanup failure")
     if not seen:
-        raise ValueError("Disconnect and failure are from different tests")
+        raise ValueError("Expected the disconnect in the failed test after a successful lifecycle")
 
     raw = (logs / f"{case}.log").read_bytes()
     if not 0 < int(offset) <= len(raw):
         raise ValueError("Invalid guest log boundary")
     before = raw[:int(offset)].decode("utf-8", errors="replace")
-    trace = [r"F libc\s*: Fatal signal 11 \(SIGSEGV\).* \(ImageManager\), pid \d+ \(surfaceflinger\)",
-             r"F DEBUG\s*: Cmdline: /system/bin/surfaceflinger$",
+    # The signal must precede the failed call. adb can still be flushing the
+    # native backtrace when Appium reports the closed socket.
+    signal = re.search(r"F libc\s*: Fatal signal 11 \(SIGSEGV\).* \(ImageManager\), pid (\d+) \(surfaceflinger\)",
+                       before)
+    if not signal:
+        raise ValueError("No SurfaceFlinger crash before the disconnect")
+    after_signal = raw.decode("utf-8", errors="replace")[signal.end():]
+    trace = [r"F DEBUG\s*: Cmdline: /system/bin/surfaceflinger\r?$",
+             rf"F DEBUG\s*: pid: {signal[1]}, tid: \d+, name: ImageManager\s+>>> /system/bin/surfaceflinger <<<",
              r"F DEBUG\s*:\s+#00 pc \w+ +/system/vendor/lib64/dri/libgallium_dri\.so",
              r"F DEBUG\s*:\s+#\d+ pc \w+ +/system/vendor/lib64/egl/libEGL_mesa\.so",
              r"F DEBUG\s*:.* /system/bin/surfaceflinger \(android::renderengine::gl::GLImage::setNativeWindowBuffer",
              r"ComposerService remote \(surfaceflinger\) died"]
-    if not all(re.search(pattern, before, re.MULTILINE) for pattern in trace):
-        raise ValueError("Missing Bliss SurfaceFlinger/Mesa crash before the disconnect")
+    if not all(re.search(pattern, after_signal, re.MULTILINE) for pattern in trace):
+        raise ValueError("Missing Bliss SurfaceFlinger/Mesa crash details")
     for path in logs.glob("test_*.log"):
         if ".app." in path.name:
             continue
@@ -81,7 +92,8 @@ def verify_guest_crash(root: Path):
             raise ValueError("Another crash or app failure was recorded")
     evidence = root / "validation"
     lifecycle = json.loads((evidence / "lifecycle.json").read_bytes())
-    if (lifecycle.get("passed") is not True or not lifecycle.get("checkpoints")
+    secure = json.loads((evidence / "secure-boot.json").read_bytes())
+    if (secure.get("passed") is not True or lifecycle.get("passed") is not True or not lifecycle.get("checkpoints")
             or any(item.get("passed") is not True for item in lifecycle["checkpoints"])):
         raise ValueError("Incomplete lifecycle or firmware checks")
     for path in evidence.rglob("*.json"):
