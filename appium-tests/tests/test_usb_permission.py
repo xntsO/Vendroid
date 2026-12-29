@@ -36,9 +36,11 @@ class AndroidSessionTest(unittest.TestCase):
         session = Mock()
         session.execute_script.side_effect = WebDriverException("reset failed")
         case = contextmanager(fixtures.driver.__wrapped__)
-        with patch.multiple(fixtures.Config, LOGCAT_DIR=None, DISABLE_SETUP=False):
+        with patch.multiple(fixtures.Config, LOGCAT_DIR=None, DISABLE_SETUP=False, DISABLE_SHUTDOWN=False):
             with self.assertRaisesRegex(WebDriverException, "reset failed"), case(session, Mock()):
                 self.fail("Case started with stale app state")
+        session.terminate_app.assert_called_once_with(fixtures.package_name)
+        session.quit.assert_not_called()
 
     def test_only_a_slow_settings_helper_retries_before_the_test_starts(self):
         error = WebDriverException("Appium Settings app is not running after 5000ms")
