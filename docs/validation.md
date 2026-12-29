@@ -28,7 +28,7 @@ The signed 0.2.0 stable APK used code 39. Code 40 is planned for `0.3.0-beta.1`.
 
 ## Measuring CI
 
-Open **Validate collected evidence** in a successful Actions run. The performance section compares the time to all required inputs, initial queue delay, the entire APK build stage, the slowest VM and summed runner time against [eight successful first attempts](../scripts/ci/baseline.json). It also shows job and step durations. The `vendroid-ci-timings` artifact retains the raw measurements for 30 days. Missing timing data never excuses a failed test or blocks an otherwise valid release.
+Open **Validate collected evidence** in a successful Actions run. The performance section compares the time to all required inputs, initial queue delay, the entire APK build stage, the slowest VM and summed runner time against [eight successful first attempts](../scripts/ci/baseline.json). It also shows job and step durations and the longest delay between a channel's APK and fixtures being ready and its VM starting. The `vendroid-ci-timings` artifact retains the raw measurements for 30 days. Missing timing data never excuses a failed test or blocks an otherwise valid release.
 
 Use Python 3.11+ and authenticated GitHub CLI for read-only reporting. These commands fetch run metadata without building the app or starting a runner.
 

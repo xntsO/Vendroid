@@ -17,11 +17,11 @@ GATE = "Validate collected evidence"
 VM_PREFIX = "Appium tests in QEMU ("
 LEGACY_BUILD = "Build optimized, beta, and GPT candidate APKs"
 PREPARE = "Prepare checked Android inputs"
+FIXTURES = "Verify disk inspector and build boot probe"
 CHANNELS = ("stable", "preview", "gpt-candidate")
 APK_JOBS = {f"Build test APK ({channel})" for channel in CHANNELS}
 VM_JOBS = {f"{VM_PREFIX}{channel}, {bus})" for channel in CHANNELS for bus in ("uhci", "xhci")}
-OTHER_REQUIRED = {"Unit tests, lint, and debug build", "Verify disk inspector and build boot probe",
-                  "Verify third-party source for releases"}
+OTHER_REQUIRED = {"Unit tests, lint, and debug build", FIXTURES, "Verify third-party source for releases"}
 LIFECYCLE = "test_ventoy_lifecycle_and_firmware"
 LINUX_BOOT = "linux-boot-after-install"
 # GitHub drops fractions of a second from step times, so real reports can appear to end just after their step.
@@ -106,6 +106,15 @@ def measure(run, jobs, *, live=False):
         "steps": [{"name": step["name"], "seconds": duration(step)}
                   for step in job["steps"] if step["conclusion"] == "success" and step.get("completed_at")],
     } for job in sorted(upstream, key=duration, reverse=True)]
+    # A fast channel used to wait for the slowest APK. Calculate its delay
+    # from its own prerequisites, including the shared fixtures on a cold run.
+    by_name = {row["name"]: row for row in result["jobs"]}
+    for channel in CHANNELS:
+        apk = by_name[LEGACY_BUILD if LEGACY_BUILD in names else f"Build test APK ({channel})"]
+        ready = max(job["offset"] + job["seconds"] for job in (apk, by_name[FIXTURES]))
+        for bus in ("uhci", "xhci"):
+            vm = by_name[f"{VM_PREFIX}{channel}, {bus})"]
+            vm["wait_after_inputs"] = max(0, vm["offset"] - ready)
     return result
 
 
@@ -184,7 +193,8 @@ def render_phases(phases):
     lines = ["", "### USB test phases", "",
              "**These times overlap. Do not add them.** Pytest includes the lifecycle test, and firmware boots can "
              "run while other work continues. BIOS and UEFI boot together, so each pair counts once. "
-             "Firmware wait is time spent waiting for unfinished boots after the overlapping work.", "",
+             "On xHCI the lifecycle test can finish before its boots. Firmware wait measures the time still "
+             "needed at the next firmware check or module teardown. Compare total pytest time across runs.", "",
              f"Read from the diagnostics of commit {phases['commit'][:12]}."]
     if phases["run_id_checked"]:
         lines[-1] += " All six run IDs match."
@@ -215,7 +225,10 @@ def render(samples, baseline):
     if all("workflow" in sample for sample in samples):
         lines.extend(["", f"Completed workflow median including final jobs: {elapsed(stats(samples, 'workflow')[0])}."])
     sample = samples[0]
+    longest_wait = max(sample["jobs"], key=lambda job: job.get("wait_after_inputs", -1))
     lines.extend(["", f"### Job timings for run {sample['id']}", "",
+                  f"Longest wait after the APK and USB fixtures were ready was "
+                  f"{elapsed(longest_wait['wait_after_inputs'])} for {label(longest_wait['name'])}.", "",
                   "| Job | Start after trigger | Duration | Longest step |",
                   "|---|---:|---:|---|"])
     for job in sample["jobs"]:

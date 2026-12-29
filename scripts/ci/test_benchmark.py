@@ -67,6 +67,17 @@ class BenchmarkTest(RunFixture):
         with self.assertRaises(ValueError):
             benchmark.measure(self.run_info, old + self.jobs[:3])
 
+    def test_vm_delay_starts_at_its_own_apk_or_the_shared_fixtures(self):
+        def waits():
+            sample = benchmark.measure(self.run_info, self.jobs)
+            return {row["name"]: row["wait_after_inputs"] for row in sample["jobs"] if "wait_after_inputs" in row}
+
+        self.assertEqual(benchmark.VM_JOBS, waits().keys())
+        self.assertEqual(13, waits()["Appium tests in QEMU (stable, uhci)"])
+        self.assertEqual(3, waits()["Appium tests in QEMU (preview, xhci)"])
+        next(job for job in self.jobs if job["name"] == benchmark.FIXTURES)["completed_at"] = timestamp(52)
+        self.assertEqual({1}, set(waits().values()))
+
     def test_missing_or_duplicate_required_job_cannot_improve_a_result(self):
         for item in self.jobs[:-2]:
             with self.subTest(job=item["name"]), self.assertRaises(ValueError):
