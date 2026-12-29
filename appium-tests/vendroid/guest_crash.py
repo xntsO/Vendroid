@@ -26,9 +26,15 @@ def _transport_error(message: str, same_test: bool) -> bool:
     if not re.match(r'failed on (setup|teardown) with "selenium.common.exceptions.WebDriverException: '
                     r'Message: Error executing adbExec\.', message):
         return False
-    return "adb: device offline" in message or (
-        "settings delete global hidden_api_policy" in message and "timed out after" in message
-    )
+    if "adb: device offline" in message:
+        return True
+    if message.startswith("failed on teardown"):
+        return "settings delete global hidden_api_policy" in message and "timed out after" in message
+    # Without a per-case blank-stick restore, the next setup can reach adbd
+    # while Android services are dying, before the transport reports offline.
+    return "pm clear io.github.xntso.vendroid" in message and any(reason in message for reason in (
+        "timed out after", "error: closed", "device not found", "Can't find service: package",
+    ))
 
 
 def verify_guest_crash(root: Path):
@@ -42,14 +48,14 @@ def verify_guest_crash(root: Path):
     errors = suite.findall(".//error")
     if (len(failures) != 1 or suite.get("failures") != "1" or suite.get("skipped") != "0"
             or suite.get("errors") != str(len(errors)) or suite.findall(".//skipped")
-            or not any("adb: device offline" in e.get("message", "") for e in errors)):
-        raise ValueError("Expected one lost connection followed by an offline guest")
+            or len(errors) != len(suite.findall("testcase/error"))):
+        raise ValueError("Expected one lost connection and consistent test errors")
     message = failures[0].get("message", "")
     function = re.escape(case.partition("[")[0])
     frame = rf"^  tests/test_qemu\.py:\d+ in {function}\n +restart_and_scan\(driver(?:, drive)?\)$"
     if not message.startswith(DISCONNECT) or not re.search(frame, message, re.MULTILINE):
         raise ValueError("Failure did not occur during the post-write rescan")
-    lifecycle_complete = seen = False
+    lifecycle_complete = seen = lost_setup = False
     for test in suite.findall("testcase"):
         if test.get("classname") != "tests.test_qemu":
             raise ValueError("Unexpected suite for a Bliss guest replacement")
@@ -59,10 +65,13 @@ def verify_guest_crash(root: Path):
         if test.find("failure") is not None:
             seen = same and lifecycle_complete
         for error in test.findall("error"):
-            if not seen or not _transport_error(error.get("message", ""), same):
+            detail = error.get("message", "")
+            if not seen or not _transport_error(detail, same):
                 raise ValueError("Unexpected test or cleanup failure")
-    if not seen:
-        raise ValueError("Expected the disconnect in the failed test after a successful lifecycle")
+            if not same and detail.startswith("failed on setup"):
+                lost_setup = True
+    if not seen or not lost_setup:
+        raise ValueError("Expected a successful lifecycle, a lost rescan and subsequent ADB setup failure")
 
     raw = (logs / f"{case}.log").read_bytes()
     if not 0 < int(offset) <= len(raw):
