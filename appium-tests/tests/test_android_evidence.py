@@ -44,6 +44,23 @@ class AndroidEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_unit_tests(self.root)
 
+    def test_many_suites_are_checked_by_digest_and_name_regardless_of_inventory_order(self):
+        # Shell glob order, filesystem enumeration and hash order are independent.
+        data = [SUITE.replace('name="test"', f'name="test{i}"').encode() for i in range(3)]
+        lines = []
+        for i, (digest, payload) in enumerate(sorted(
+                ((hashlib.sha256(payload).hexdigest(), payload) for payload in data), reverse=True)):
+            name = f"TEST-Suite{i}.xml"
+            (self.root / name).write_bytes(payload)
+            lines.append(f"{digest}  {name}\n")
+        manifest = self.root / "SHA256SUMS"
+        for order in (lines, lines[::-1], lines[1:] + lines[:1]):
+            manifest.write_text("".join(order))
+            self.assertEqual(3, check_unit_tests(self.root))
+        manifest.write_text("".join(lines + [lines[0]]))
+        with self.assertRaisesRegex(ValueError, "Missing or changed"):
+            check_unit_tests(self.root)
+
     def test_rejects_incomplete_failed_or_skipped_suites(self):
         for text in ("<testsuite/>", "<broken", SUITE.replace('tests="1"', 'tests="0"'),
                      SUITE.replace('errors="0"', 'errors="1"'),
