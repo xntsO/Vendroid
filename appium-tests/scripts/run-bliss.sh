@@ -46,6 +46,7 @@ qemu-system-x86_64 \
     -qmp "unix:$qmp,server=on,wait=off" \
     -monitor "unix:$monitor,server=on,wait=off" > "$output/qemu.log" 2>&1 &
 guest_pid=$!
+usb_log_pid=""
 guest_alive() {
     kill -0 "$guest_pid" 2>/dev/null || return 1
     if [[ -d /proc ]]; then
@@ -57,6 +58,9 @@ guest_alive() {
 }
 stop_guest() {
     local deadline=$((SECONDS + ${QEMU_STOP_TIMEOUT_SECONDS:-10}))
+    if [[ -n "$usb_log_pid" ]]; then
+        kill -TERM "$usb_log_pid" 2>/dev/null || true
+    fi
     if guest_alive; then
         kill -TERM "$guest_pid" 2>/dev/null || true
         while guest_alive && (( SECONDS < deadline )); do
@@ -68,6 +72,10 @@ stop_guest() {
         fi
     fi
     wait "$guest_pid" 2>/dev/null || true
+    if [[ -n "$usb_log_pid" ]]; then
+        kill -KILL "$usb_log_pid" 2>/dev/null || true
+        wait "$usb_log_pid" 2>/dev/null || true
+    fi
     remove_fresh_disk
     tail -n 30 "$output/qemu.log" 2>/dev/null || true
 }
@@ -85,6 +93,10 @@ git rev-parse HEAD > "$output/commit.txt"
 adb -s localhost:5556 shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee "$output/package.txt"
 grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" "$output/package.txt"
 adb -s localhost:5556 logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
+# The original blank stick is restored after the final per-test log has closed.
+export VENDROID_USB_LOG="$LOGCAT_DIR/usb-host.log"
+adb -s localhost:5556 logcat -v threadtime -T 1 UsbHostManager:D '*:S' > "$VENDROID_USB_LOG" 2>&1 &
+usb_log_pid=$!
 # The home and locale suites use the same APK and initial VM on either controller.
 # The longer xHCI suite keeps its channel-specific storage and firmware coverage.
 if [ "$VENDROID_TEST_USB_BUS" = uhci.0 ]; then

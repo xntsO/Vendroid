@@ -21,7 +21,8 @@ class BlissLauncherTest(unittest.TestCase):
         (self.root / "apk/test.apk").write_bytes(b"stub")
         self.stub("git", 'echo "test revision"')
         self.stub("qemu-img", 'echo "$*" >> "$VM_DIR/images"; touch "$4"')
-        self.stub("uv", 'echo "$*" >> "$VM_DIR/calls"; exit "$TEST_EXIT"')
+        self.stub("uv", """test "$VENDROID_USB_LOG" = "$LOGCAT_DIR/usb-host.log" || exit 70
+echo "$*" >> "$VM_DIR/calls"; exit "$TEST_EXIT" """)
         self.stub("adb", """echo "$*" >> "$VM_DIR/adb-calls"
 if [[ "$1" == kill-server ]]; then exit "${ADB_RESET_STATUS:-0}"; fi
 if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
@@ -144,6 +145,24 @@ PY""")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exited before ADB", result.stderr)
         self.assertFalse((self.root / "calls").exists())
+
+    def test_usb_log_capture_is_reaped_even_on_a_failed_test(self):
+        self.stub("adb", """if [[ "$*" == *"UsbHostManager:D"* ]]; then
+    echo $$ > "$VM_DIR/capture.pid"
+    exec /bin/sleep 60
+fi
+if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
+if [[ "$*" == *"dumpsys package"* ]]; then echo "versionName=1"; fi
+exit 0""")
+        self.stub("uv", """for i in {1..50}; do
+    if [[ -f "$VM_DIR/capture.pid" ]]; then exit 7; fi
+    /bin/sleep 0.02
+done
+exit 70""")
+        self.assertEqual(self.launch().returncode, 7)
+        self.assert_guest_stopped()
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.root / "capture.pid").read_text()), 0)
 
     def test_guest_ignoring_sigterm_is_killed_after_bounded_wait(self):
         self.stub("qemu-system-x86_64", """exec python3 - <<'PY'
