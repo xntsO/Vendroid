@@ -6,13 +6,24 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 output="$PWD/../vm-outputs"
 stick="$VM_DIR/usb-storage.qcow2"
 fresh=""
+remove_fresh_disk() {
+    if [[ -n "$fresh" ]]; then
+        rm -f -- "$fresh/usb-storage.qcow2" "$fresh/qmp.sock" "$fresh/monitor.sock"
+        rmdir "$fresh" || true
+    fi
+}
 if [[ ${1:-} == --fresh ]]; then
     # The first launcher has reaped QEMU. Its RAM and all managed test disks
     # are gone. Never reattach its writable stick or reuse its monitor sockets.
     fresh="$(mktemp -d /tmp/vendroid-guest.XXXXXXXX)"
+    trap remove_fresh_disk EXIT
     export QEMU_QMP_PATH="$fresh/qmp.sock" QEMU_MONITOR_PATH="$fresh/monitor.sock"
     stick="$fresh/usb-storage.qcow2"
     qemu-img create -f qcow2 "$stick" 2G
+    # Drop stale offline transports and Appium forwards on this dedicated runner.
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+        timeout 15 adb kill-server
+    fi
 fi
 qmp="${QEMU_QMP_PATH:-/tmp/qmp.sock}"
 monitor="${QEMU_MONITOR_PATH:-/tmp/qemu-monitor.sock}"
@@ -57,10 +68,7 @@ stop_guest() {
         fi
     fi
     wait "$guest_pid" 2>/dev/null || true
-    if [[ -n "$fresh" ]]; then
-        rm -f -- "$stick" "$qmp" "$monitor"
-        rmdir "$fresh" || true
-    fi
+    remove_fresh_disk
     tail -n 30 "$output/qemu.log" 2>/dev/null || true
 }
 trap stop_guest EXIT
@@ -71,12 +79,12 @@ export LOGCAT_DIR="$output/logcat"
 ./scripts/wait-vm-startup.sh "$guest_pid"
 test -S "$qmp"
 test -S "$monitor"
-adb install -r ../apk/*.apk
+adb -s localhost:5556 install -r ../apk/*.apk
 sha256sum ../apk/*.apk > "$output/apk.sha256"
 git rev-parse HEAD > "$output/commit.txt"
-adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee "$output/package.txt"
+adb -s localhost:5556 shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee "$output/package.txt"
 grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" "$output/package.txt"
-adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
+adb -s localhost:5556 logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
 # The home and locale suites use the same APK and initial VM on either controller.
 # The longer xHCI suite keeps its channel-specific storage and firmware coverage.
 if [ "$VENDROID_TEST_USB_BUS" = uhci.0 ]; then
