@@ -159,7 +159,7 @@ Write-Host "https://github.com/$repository/actions/runs/$RunId"
 Write-Host "Download evidence when the run finishes: gh run download $RunId --repo $repository --dir validation-$RunId"
 if ($Wait -and -not $found.summary) {
     for ($retries = 3; ; $retries--) {
-        & gh run watch $RunId --repo $repository --exit-status
+        & gh run watch $RunId --repo $repository --interval 10 --exit-status
         $watchExit = $LASTEXITCODE
         if ($watchExit -eq 0) { break }
         # gh can stop watching early. Resume only while GitHub confirms that the run is unfinished.
