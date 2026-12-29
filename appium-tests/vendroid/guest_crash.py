@@ -96,6 +96,18 @@ def verify_guest_crash(root: Path):
     if (secure.get("passed") is not True or lifecycle.get("passed") is not True or not lifecycle.get("checkpoints")
             or any(item.get("passed") is not True for item in lifecycle["checkpoints"])):
         raise ValueError("Incomplete lifecycle or firmware checks")
+    if case == "test_card_reader_installs_only_on_selected_slot":
+        reader = json.loads((evidence / "card-reader.json").read_bytes())
+        if not reader.get("installed") or reader.get("selected_lun") != 2:
+            raise ValueError("Missing detached card installation checks")
+        for lun in ("1", "2", "3"):
+            card = reader["cards"][lun]
+            if (card["before_sha256"] != card["after_sha256"]) != (lun == "2"):
+                raise ValueError("Unexpected card change before a guest replacement")
+    if case == "test_secure_boot_toggle_detection_and_preservation":
+        policy = json.loads((evidence / "secure-boot-policy.json").read_bytes())
+        if policy["boot"].get("passed") is not True or policy["vtoyefi"].get("state") != "disabled":
+            raise ValueError("Missing Secure Boot checks before the rescan")
     for path in evidence.rglob("*.json"):
         data = json.loads(path.read_bytes())
         if isinstance(data, dict) and data.get("passed", True) is not True:

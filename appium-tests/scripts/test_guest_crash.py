@@ -1,5 +1,6 @@
 """Replay the lost Bliss guest from Actions run 52623007692 without a device."""
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,38 @@ class GuestCrashTest(unittest.TestCase):
         path = self.root / "junit.xml"
         path.write_text(path.read_text().replace("restart_and_scan(driver)", "restart_and_scan(driver, drive)"))
         verify_guest_crash(self.root)
+
+    def test_an_interrupted_card_rescan_still_requires_only_the_selected_card_to_change(self):
+        self.log.unlink()
+        lost_guest(self.root, "test_card_reader_installs_only_on_selected_slot")
+        path = self.root / "validation/card-reader.json"
+        cards = {lun: {"before_sha256": lun * 64, "after_sha256": ("4" if lun == "2" else lun) * 64}
+                 for lun in ("1", "2", "3")}
+        reader = {"cards": cards, "installed": {"style": "gpt"}, "selected_lun": 2}
+        path.write_text(json.dumps(reader))
+        verify_guest_crash(self.root)
+        for lun in cards:
+            with self.subTest(lun=lun), self.assertRaises(ValueError):
+                bad = json.loads(json.dumps(reader))
+                bad["cards"][lun]["after_sha256"] = ("2" if lun == "2" else "f") * 64
+                path.write_text(json.dumps(bad))
+                verify_guest_crash(self.root)
+        reader.pop("installed")
+        path.write_text(json.dumps(reader))
+        with self.assertRaises(ValueError):
+            verify_guest_crash(self.root)
+
+    def test_an_interrupted_policy_rescan_requires_successful_disabled_secure_boot_checks(self):
+        self.log.unlink()
+        lost_guest(self.root, "test_secure_boot_toggle_detection_and_preservation")
+        path = self.root / "validation/secure-boot-policy.json"
+        policy = {"boot": {"passed": True}, "vtoyefi": {"state": "disabled"}}
+        path.write_text(json.dumps(policy))
+        verify_guest_crash(self.root)
+        policy["boot"]["passed"] = False
+        path.write_text(json.dumps(policy))
+        with self.assertRaises(ValueError):
+            verify_guest_crash(self.root)
 
     def test_vendroid_crash_anr_or_other_native_fault_vetoes_recovery(self):
         for other in ("E AndroidRuntime: Process: io.github.xntso.vendroid, PID: 33",
