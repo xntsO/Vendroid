@@ -22,7 +22,8 @@ class BlissLauncherTest(unittest.TestCase):
         self.stub("git", 'echo "test revision"')
         self.stub("qemu-img", 'echo "$*" >> "$VM_DIR/images"; touch "$4"')
         self.stub("uv", 'echo "$*" >> "$VM_DIR/calls"; exit "$TEST_EXIT"')
-        self.stub("adb", """if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
+        self.stub("adb", """echo "$*" >> "$VM_DIR/adb-calls"
+if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
 if [[ "$*" == *"dumpsys package"* ]]; then echo "versionName=1"; fi
 exit 0""")
         self.stub("sleep", "/bin/sleep 0.05")
@@ -51,6 +52,7 @@ PY""")
             "QEMU_MONITOR_PATH": str(self.root / "monitor"),
             "VENDROID_EXPECTED_VERSION": "1", "VENDROID_PACKAGE_NAME": "stub",
             "VENDROID_TEST_USB_BUS": f"{controller}.0", "VENDROID_TEST_CHANNEL": channel,
+            "GITHUB_ACTIONS": "true",
             "VM_DIR": str(self.root), "TEST_EXIT": str(exit_code),
         }
         if extra_env:
@@ -106,10 +108,20 @@ PY""")
         self.assertIn(f"unix:{image.parent}/monitor.sock,", second)
         self.assertFalse(image.parent.exists())
         self.assertEqual(original.read_bytes(), b"original")
+        adb = (self.root / "adb-calls").read_text().splitlines()
+        self.assertEqual(adb.count("kill-server"), 1)
+        self.assertEqual(adb.count("-s localhost:5556 install -r ../apk/test.apk"), 2)
+        self.assertEqual(adb[adb.index("kill-server") + 1], "disconnect localhost:5556")
         a, b, screenshots = (self.root / "calls").read_text().splitlines()
         self.assertEqual(a, b)
         self.assertIn("tests/test_qemu.py", b)
         self.assertIn("tests/test_store_screenshots.py", screenshots)
+
+    def test_early_disk_failure_removes_the_private_directory_and_never_starts_a_guest(self):
+        self.stub("qemu-img", 'echo "$4" > "$VM_DIR/new-disk"; touch "$4"; exit 3')
+        self.assertEqual(self.launch(controller="xhci", fresh=True).returncode, 3)
+        self.assertFalse(Path((self.root / "new-disk").read_text().strip()).parent.exists())
+        self.assertFalse((self.root / "guests").exists())
 
     def test_replacement_failure_stops_without_a_third_guest(self):
         self.assertEqual(self.launch(controller="xhci", fresh=True, exit_code=1).returncode, 1)
