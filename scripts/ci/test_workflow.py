@@ -1,7 +1,10 @@
 """Guard the actual Actions graph, including PR coverage and distribution boundaries."""
 
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -28,6 +31,25 @@ PLAY = workflow("publish-google-play.yml")
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_signed_and_unsigned_inputs_use_the_tested_payload(self):
+        self.assertEqual(CI["env"]["VENTOY_VERSION"], PLAY["env"]["VENTOY_VERSION"])
+        for job in (JOBS["validation-tools"], JOBS["android-inputs"], JOBS["signed-apk"], PLAY["jobs"]["bundle"]):
+            commands = "\n".join(step.get("run", "") for step in job["steps"])
+            fetch = commands.index("bash scripts/ci/ventoy-payload.sh fetch ")
+            if "base64 --decode" in commands:
+                self.assertLess(fetch, commands.index("base64 --decode"))
+
+    def test_corrupt_payload_is_rejected_without_downloading_a_replacement(self):
+        version = CI["env"]["VENTOY_VERSION"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"ventoy-{version}-linux.tar.gz"
+            path.write_bytes(b"corrupt")
+            result = subprocess.run(["bash", ROOT / "scripts/ci/ventoy-payload.sh", "verify", directory],
+                                    env={**os.environ, "VENTOY_VERSION": version}, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"FAILED", result.stdout)
+            self.assertEqual(path.read_bytes(), b"corrupt")
+
     def test_every_main_pr_revision_and_main_push_is_covered(self):
         for event in ("pull_request", "push"):
             trigger = CI["on"][event]

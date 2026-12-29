@@ -21,4 +21,4 @@ runs:
       run: |
         test "$(cat commit.txt)" = "$GITHUB_SHA"
         sha256sum --check --strict SHA256SUMS
-        printf '%s  %s\n' "$VENTOY_SHA256" "ventoy-${VENTOY_VERSION}-linux.tar.gz" | sha256sum --check --strict
+        bash "$GITHUB_WORKSPACE/scripts/ci/ventoy-payload.sh" verify .

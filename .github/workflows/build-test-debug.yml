@@ -42,7 +42,6 @@ env:
   BLISSOS_FILE: Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso
   BLISSOS_URL: https://deac-riga.dl.sourceforge.net/project/blissos-x86/Official/BlissOS16/FOSS/Generic/
   VENTOY_VERSION: '1.1.18'
-  VENTOY_SHA256: d86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54
   # Public certificate from the signed 0.1.2 APK; see docs/validation.md.
   VENDROID_SIGNER_SHA256: b388ad9d2290967480630cbd4a48f4f8c6784305c05da3541ad780821d9fbeb1
   # Raise when a build leaves CI; see the version code section of docs/google-play.md.
@@ -161,10 +160,8 @@ jobs:
           current="$RUNNER_TEMP/ventoy-${VENTOY_VERSION}-linux.tar.gz"
           curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$old" \
             https://github.com/ventoy/Ventoy/releases/download/v1.1.15/ventoy-1.1.15-linux.tar.gz
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$current" \
-            "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+          bash scripts/ci/ventoy-payload.sh fetch "$RUNNER_TEMP"
           echo "dfed601b689fa4f552bc4c44dc0a45ef893226630fb11f43ca3ab618ff429279  $old" | sha256sum --check --strict
-          printf '%s  %s\n' "$VENTOY_SHA256" "$current" | sha256sum --check --strict
           bash appium-tests/scripts/make-relabelled-payload.sh \
             "$current" "$VENTOY_VERSION" 1.1.99 vm-fixtures/ventoy-1.1.99-linux.tar.gz
           git rev-parse HEAD > vm-fixtures/commit.txt
@@ -235,11 +232,8 @@ jobs:
           mkdir -p inputs/native-16kb
           cp -r .vendroid-cache/native-16kb/{maven,provenance.json} inputs/native-16kb/
           git rev-parse HEAD > inputs/commit.txt
+          bash scripts/ci/ventoy-payload.sh fetch inputs
           cd inputs
-          payload="ventoy-${VENTOY_VERSION}-linux.tar.gz"
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 \
-            --output "$payload" "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/$payload"
-          printf '%s  %s\n' "$VENTOY_SHA256" "$payload" | sha256sum --check --strict
           find native-16kb -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v6
         with:
@@ -607,11 +601,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Rebuild USB libraries for 16 KB pages
-        run: |
-          python3 scripts/native/install_sdk.py 'ndk;28.2.13676358' 'cmake;3.22.1'
-          python3 scripts/native/prepare.py --sdk-root "$ANDROID_HOME"
-
       - name: Check release readiness
         run: |
           test "$VENDROID_VERSION_CODE" -gt "$VENDROID_HIGHEST_DISTRIBUTED_CODE" || {
@@ -641,10 +630,10 @@ jobs:
 
       - name: Prepare release inputs
         run: |
-          mkdir -p .vendroid-cache
-          curl --fail --location --retry 3 \
-            --output ".vendroid-cache/ventoy-${VENTOY_VERSION}-linux.tar.gz" \
-            "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+          bash scripts/ci/ventoy-payload.sh fetch .vendroid-cache
+          python3 scripts/native/install_sdk.py 'ndk;28.2.13676358' 'cmake;3.22.1'
+          python3 scripts/native/prepare.py --sdk-root "$ANDROID_HOME" --parallel 4
+          umask 077
           printf '%s' "$VENDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/vendroid-release.jks"
           echo "VENDROID_KEYSTORE_PATH=$RUNNER_TEMP/vendroid-release.jks" >> "$GITHUB_ENV"
 
