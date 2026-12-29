@@ -1,5 +1,5 @@
 name: Build and test
-run-name: ${{ inputs.export_play_signing_key && 'Export Play key' || inputs.signed_candidate && 'Signed candidate' || inputs.signed_play_bundle && 'Signed Play bundle' || github.ref_type == 'tag' && 'Verify tag' || 'Build and test' }} ${{ inputs.validation_id || github.sha }}
+run-name: ${{ inputs.export_play_signing_key && 'Export Play key' || inputs.signed_candidate && 'Signed candidate' || inputs.signed_play_bundle && 'Signed Play bundle' || github.ref_type == 'tag' && 'Verify tag' || 'Bliss recovery drill' }} ${{ inputs.validation_id || github.sha }}
 
 on:
   workflow_call:
