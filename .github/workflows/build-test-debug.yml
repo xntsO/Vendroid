@@ -33,10 +33,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Only supersede work on the same PR or branch push. Manual, signing and
-  # key-export requests must not preempt each other or a required check.
+  # A moved release tag must also supersede the old commit before signing.
+  # Separate manual requests, including key exports, by run ID.
   group: build-test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   BLISSOS_FILE: Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso
