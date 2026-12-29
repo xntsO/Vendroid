@@ -136,7 +136,8 @@ def read_row(directory, bus, job):
         cpu = f"{model.partition(':')[2].strip()}, {int(count)} CPUs"
     return {"job": job["name"], "cpu": cpu, "pytest": round(total, 1), "lifecycle": round(lifecycle[0], 1),
             "grub": round(sum(pairs.values()), 1), "grub_pairs": len(pairs),
-            "alpine": alpine if alpine is None else round(alpine, 1)}
+            "alpine": alpine if alpine is None else round(alpine, 1),
+            "firmware_wait": report.get("firmware_wait_seconds")}
 
 
 def read_phases(root, run, jobs, *, tested_commit=None):
@@ -182,18 +183,20 @@ def label(name):
 def render_phases(phases):
     lines = ["", "### USB test phases", "",
              "**These times overlap. Do not add them.** Pytest includes the lifecycle test, and firmware boots can "
-             "run while other work continues. BIOS and UEFI boot together, so each pair counts once.", "",
+             "run while other work continues. BIOS and UEFI boot together, so each pair counts once. "
+             "Firmware wait is time spent waiting for unfinished boots after the overlapping work.", "",
              f"Read from the diagnostics of commit {phases['commit'][:12]}."]
     if phases["run_id_checked"]:
         lines[-1] += " All six run IDs match."
     elif not phases["commit_checked"]:
         lines[-1] += " These older PR reports lack run IDs, so only the test times tie them to this run."
-    lines.extend(["", "| Job | Runner CPU | All pytest | Lifecycle test | GRUB boot pairs | Alpine boot pair |",
-                  "|---|---|---:|---:|---:|---:|"])
+    lines.extend(["", "| Job | Runner CPU | All pytest | Lifecycle test | GRUB boot pairs | Alpine boot pair | Firmware wait |",
+                  "|---|---|---:|---:|---:|---:|---:|"])
     for row in phases["rows"]:
         alpine = "—" if row["alpine"] is None else elapsed(row["alpine"])
+        wait = "—" if row["firmware_wait"] is None else elapsed(row["firmware_wait"])
         lines.append(f"| {label(row['job'])} | {label(row['cpu'] or 'Not recorded')} | {elapsed(row['pytest'])} | "
-                     f"{elapsed(row['lifecycle'])} | {elapsed(row['grub'])} ({row['grub_pairs']}) | {alpine} |")
+                     f"{elapsed(row['lifecycle'])} | {elapsed(row['grub'])} ({row['grub_pairs']}) | {alpine} | {wait} |")
     return lines
 
 
