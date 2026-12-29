@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/mirror/sync.py --commit "$GITHUB_SHA" --output mirror-evidence.json
       - name: Retain public mirror verification evidence
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-mirror-sync-${{ github.run_id }}
           path: mirror-evidence.json

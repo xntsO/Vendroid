@@ -82,7 +82,7 @@ jobs:
             --production-enabled "$PLAY_PRODUCTION_ENABLED" \
             --plan-output play-plan.json --github-output "$GITHUB_OUTPUT" "${extra[@]}"
       - name: Retain the release plan
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-play-plan
           path: play-plan.json
@@ -199,7 +199,7 @@ jobs:
           git rev-parse HEAD > play-artifacts/commit.txt
           (cd play-artifacts && sha256sum vendroid.aab vendroid.apk vendroid-generated.apk > SHA256SUMS)
       - name: Retain signed bundles and verification evidence
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-play-${{ needs.plan.outputs.track }}-${{ needs.plan.outputs.version_code }}
           path: play-artifacts/
@@ -223,12 +223,12 @@ jobs:
       RELEASE_TAG: ${{ github.event.release.tag_name }}
       DISTRIBUTION_VERSION: ${{ needs.plan.outputs.version_name }}
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: vendroid-play-${{ needs.plan.outputs.track }}-${{ needs.plan.outputs.version_code }}
           path: play-artifacts
       # The reusable validation run verified these files for the same commit.
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: vendroid-third-party-source
           path: third-party-source
@@ -258,7 +258,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: vendroid-play-${{ needs.plan.outputs.track }}-${{ needs.plan.outputs.version_code }}
           path: play-artifacts
@@ -278,7 +278,7 @@ jobs:
             --track "$PLAY_TRACK" --beta-track "$PLAY_BETA_TRACK" \
             --release-name "$PLAY_RELEASE_NAME" --output play-publication.json
       - name: Retain Play submission evidence
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-play-submission-${{ needs.plan.outputs.track }}-${{ needs.plan.outputs.version_code }}
           path: play-publication.json
