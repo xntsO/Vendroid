@@ -89,6 +89,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Test CI timing and verification tools
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - name: Test independent disk inspector
         working-directory: appium-tests
         run: python3 -m unittest discover -s tests -p test_disk_validation.py -v
@@ -577,6 +579,9 @@ jobs:
     if: ${{ always() && !inputs.export_play_signing_key }}
     needs: [build-apks, unit-tests-and-lint, validation-tools, third-party-source, qemu-tests]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     env:
       VENDROID_VERSION: ${{ needs.build-apks.outputs.version }}
     steps:
@@ -597,6 +602,24 @@ jobs:
         run: |
           test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$TOOLS_RESULT" = success
           test "$CHECKS_RESULT" = success && test "$SOURCE_RESULT" = success
+
+      # Report only completed validation paths. Timing API outages must never
+      # affect the evidence decision, distribution, or the result of a test.
+      - name: Compare CI timings with the measured baseline
+        if: github.workflow == 'Build and test' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/benchmark.py --live --output ci-timings.json
+      - name: Retain job and step timings
+        if: github.workflow == 'Build and test' && github.run_attempt == 1
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+          name: vendroid-ci-timings
+          path: ci-timings.json
+          if-no-files-found: warn
+          retention-days: 30
 
   signed-apk:
     name: Signed Vendroid APK
