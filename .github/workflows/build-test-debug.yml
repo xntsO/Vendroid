@@ -114,7 +114,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_disk_validation.py -v
       - name: Test validation evidence requirements
         working-directory: appium-tests
-        run: python3 -m unittest discover -s tests -p test_validation_summary.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_validation_summary.py -v
+          python3 -m unittest discover -s tests -p test_ci_evidence.py -v
+          python3 -m unittest discover -s tests -p test_android_evidence.py -v
       - name: Test BIOS/UEFI and Linux boot harness
         working-directory: appium-tests
         run: python3 -m unittest discover -s tests -p test_firmware_validation.py -v
@@ -310,7 +313,10 @@ jobs:
       - name: Unit tests
         env:
           ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2
-        run: ./gradlew verifyDependencyLicenses testFossDebugUnitTest
+        run: |
+          ./gradlew verifyDependencyLicenses testFossDebugUnitTest
+          cd app/build/test-results/testFossDebugUnitTest
+          sha256sum TEST-*.xml > SHA256SUMS
 
       - name: Build debug APK and lint
         run: ./gradlew assembleFossDebug lint
@@ -575,8 +581,13 @@ jobs:
       actions: read
     env:
       VENDROID_VERSION: ${{ needs.android-inputs.outputs.version }}
+      VENDROID_VERSION_CODE: ${{ needs.android-inputs.outputs.version_code }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: android-*-reports*
+          path: validation-evidence
       - uses: actions/download-artifact@v5
         with:
           pattern: qemu-diagnostics-*
@@ -584,17 +595,19 @@ jobs:
       - name: Require complete results for every channel and controller
         run: python3 appium-tests/scripts/summarize-validation.py validation-evidence
       - name: Require successful build and test jobs
+        if: always()
         env:
-          INPUTS_RESULT: ${{ needs.android-inputs.result }}
-          BUILD_RESULT: ${{ needs.build-apks.result }}
-          CHECKS_RESULT: ${{ needs.unit-tests-and-lint.result }}
-          TEST_RESULT: ${{ needs.qemu-tests.result }}
-          TOOLS_RESULT: ${{ needs.validation-tools.result }}
-          SOURCE_RESULT: ${{ needs.third-party-source.result }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
-          for result in "$INPUTS_RESULT" "$BUILD_RESULT" "$TEST_RESULT" "$TOOLS_RESULT" "$CHECKS_RESULT" "$SOURCE_RESULT"; do
-            test "$result" = success
-          done
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ["JOB_RESULTS"])
+          failures = {name: job["result"] for name, job in results.items() if job["result"] != "success"}
+          for name, result in failures.items():
+              print(f"::error::{name} ended with {result}")
+          if failures or not results:
+              raise SystemExit(1)
+          PY
 
       # Report only completed validation paths. Timing API outages must never
       # affect the evidence decision, distribution, or the result of a test.
