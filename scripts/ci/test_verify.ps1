@@ -24,7 +24,10 @@ function New-Run {
     $value
 }
 
-function New-Job { param($Name, $Conclusion = 'success') @{ name = $Name; conclusion = $Conclusion } }
+function New-Job {
+    param($Name, $Conclusion = 'success')
+    @{ name = $Name; conclusion = $Conclusion; completed_at = '2026-12-29T10:28:47Z' }
+}
 
 function New-Artifact { param($Name, $Expired = $false) @{ name = $Name; expired = $Expired } }
 
@@ -37,10 +40,15 @@ function gh {
     $global:LASTEXITCODE = 0
     if ($mock.fail -and $call -like $mock.fail) { $global:LASTEXITCODE = 1; return }
     switch -Wildcard ($call) {
-        'api repos/xntsO/Vendroid/git/ref/heads/*' { return ConvertTo-Json @{ object = @{ sha = $mock.head } } }
+        'api repos/xntsO/Vendroid/git/ref/heads/*' {
+            $mock.headReads++
+            $head = if ($mock.laterHead -and $mock.headReads -gt 1) { $mock.laterHead } else { $mock.head }
+            return ConvertTo-Json @{ object = @{ sha = $head } }
+        }
         'api *workflows/build-test-debug.yml/runs[?]*' {
             $mock.lookups++
-            $visible = @(if ($mock.lookups -gt $mock.hiddenLookups) { $mock.runs })
+            $listed = if ($mock.laterRuns -and $mock.lookups -gt 1) { $mock.laterRuns } else { $mock.runs }
+            $visible = @(if ($mock.lookups -gt $mock.hiddenLookups) { $listed })
             return ConvertTo-Json @{ workflow_runs = $visible } -Depth 5
         }
         'api */attempts/1/jobs[?]*' { return ConvertTo-Json @{ jobs = @($mock.jobs) } -Depth 5 }
@@ -73,10 +81,10 @@ function Invoke-Verify {
     $mock = @{
         calls = @(); sleeps = 0; lookups = 0; hiddenLookups = 0; fail = $null; id = $null
         watches = 0; watchExits = @(0); statusReads = 0; unfinishedReads = 0
-        head = $tested; dispatchedHead = $tested; prefix = 'Build and test'
+        head = $tested; headReads = 0; laterHead = $null; laterRuns = $null
+        dispatchedHead = $tested; prefix = 'Build and test'
         runs = @(New-Run); final = New-Run
-        jobs = @((New-Job $gateJob), (New-Job 'Signed Vendroid APK' 'skipped'),
-            (New-Job 'Encrypt existing signing key for Google Play' 'skipped'))
+        jobs = @(New-Job $gateJob) + $unsignedJobs
         artifacts = @($evidence | ForEach-Object { New-Artifact $_ })
     }
     foreach ($key in $State.Keys) { $mock[$key] = $State[$key] }
@@ -100,6 +108,9 @@ function Assert-Case {
     Write-Host "FAIL: $Name`n  error: $($Result.error)`n  exit: $($Result.exit)`n  output: $($Result.output)`n  calls: $($Result.calls)"
 }
 
+$apkJob = 'Signed Vendroid APK'
+$exportJob = 'Encrypt existing signing key for Google Play'
+$unsignedJobs = @((New-Job $apkJob 'skipped'), (New-Job $exportJob 'skipped'))
 $dispatch = @{ event = 'workflow_dispatch'; display_title = 'Build and test 0123abc' }
 $later = @{ id = 200; run_number = 2; run_started_at = '2026-12-29T11:00:00Z' }
 $running = @{ status = 'in_progress'; conclusion = $null }
@@ -116,8 +127,9 @@ $cases = [ordered]@{
 foreach ($name in $cases.Keys) {
     $result = Invoke-Verify -Parameters @{ Wait = $true } -State $cases[$name]
     Assert-Case "reuses $name" ($result.dispatches -eq 0 -and -not $result.error -and
-        $result.output -match "Reusing passed run 100 for main at $tested" -and $result.watches -eq 0 -and
-        $result.calls -match 'run view 100 ') $result
+        $result.output -match "Reusing passed run 100 for main at $tested" -and
+        $result.output -match "Run 100 passed '$gateJob' for $tested in 0:28:47. 14 artifacts are available, including all 14 " -and
+        @($result.calls -split "`n").Count -eq 4 -and $result.calls -cnotmatch '(?m)^run ') $result
 }
 
 # Not usable, so exactly one new ordinary run starts.
@@ -135,11 +147,14 @@ $cases = [ordered]@{
     'only a running signed build' = @{ runs = @(New-Run ($signed + $running)) }
     'a passed rerun' = @{ runs = @(New-Run @{ run_attempt = 2 }) }
     'a running rerun' = @{ runs = @(New-Run ($running + @{ run_attempt = 2 })) }
-    'a missing gate' = @{ jobs = @(New-Job 'Build test APK (stable)') }
-    'a skipped gate' = @{ jobs = @(New-Job $gateJob 'skipped') }
-    'an executed signing job' = @{ jobs = @((New-Job $gateJob), (New-Job 'Signed Vendroid APK')) }
-    'a key export' = @{ jobs = @((New-Job $gateJob), (New-Job 'Encrypt existing signing key for Google Play')) }
+    'a missing gate' = @{ jobs = $unsignedJobs }
+    'a skipped gate' = @{ jobs = @(New-Job $gateJob 'skipped') + $unsignedJobs }
+    'an executed signing job' = @{ jobs = @((New-Job $gateJob), (New-Job $apkJob), (New-Job $exportJob 'skipped')) }
+    'a key export' = @{ jobs = @((New-Job $gateJob), (New-Job $apkJob 'skipped'), (New-Job $exportJob)) }
+    'an unlisted signing job' = @{ jobs = @((New-Job $gateJob), (New-Job $exportJob 'skipped')) }
+    'a signing job without a conclusion' = @{ jobs = @((New-Job $gateJob), (New-Job $apkJob $null), (New-Job $exportJob 'skipped')) }
     'no artifacts' = @{ artifacts = @() }
+    'an artifact without an expiry state' = @{ artifacts = @($evidence | ForEach-Object { @{ name = $_ } }) }
 }
 foreach ($item in $evidence) {
     $others = @($evidence -ne $item | ForEach-Object { New-Artifact $_ })
@@ -154,16 +169,32 @@ foreach ($name in $cases.Keys) {
 }
 
 # Work in progress is followed, then checked again when it finishes.
-$state = @{ runs = @((New-Run), (New-Run ($running + $dispatch + @{ run_started_at = '2026-12-29T11:00:00Z' }))) }
+$state = @{ runs = @((New-Run @{ id = 50; run_started_at = '2026-12-29T09:00:00Z' }), (New-Run ($running + $dispatch))) }
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State $state
 Assert-Case 'follows a running match' ($result.dispatches -eq 0 -and -not $result.error -and
     $result.output -match 'Following unfinished run 100 ' -and $result.calls -match 'run watch 100 ' -and
-    $result.calls -match 'actions/runs/100/artifacts') $result
+    $result.output -match "Run 100 passed '$gateJob'" -and $result.calls -notmatch 'run view') $result
+$result = Invoke-Verify -State $state
+Assert-Case 'shows the progress of an unfinished run' ($result.watches -eq 0 -and
+    $result.calls -match 'run view 100 ' -and $result.output -notmatch 'passed') $result
+$result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ laterHead = 'b' * 40 })
+Assert-Case 'reports a branch that moved during the wait' (-not $result.error -and
+    $result.output -match "main is now at b{40}. This result covers only $tested") $result
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ artifacts = @() })
 Assert-Case 'rejects a followed run without evidence' ($result.dispatches -eq 0 -and
     $result.error -match 'Run 100 cannot be used as validation: its evidence is missing') $result
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ final = New-Run @{ run_attempt = 2 } })
 Assert-Case 'rejects a followed run that was rerun' ($result.error -match 'it was rerun') $result
+$outcomes = [ordered]@{ failure = "it ended as 'failure'"; cancelled = "it ended as 'cancelled'"; unfinished = 'it has not finished' }
+foreach ($name in $outcomes.Keys) {
+    $change = if ($name -eq 'unfinished') { $running } else { @{ conclusion = $name } }
+    $result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ laterRuns = @((New-Run), (New-Run ($later + $change))) })
+    Assert-Case "rejects a followed pass with a newer $name run" (
+        $result.error -match "Run 200 cannot be used as validation: $($outcomes[$name])") $result
+}
+$result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ laterRuns = @((New-Run), (New-Run $later)) })
+Assert-Case 'accepts a newer pass after following' (-not $result.error -and
+    $result.output -match "Run 200 passed '$gateJob'") $result
 
 # A watch that stops early resumes only while the run is known to be unfinished.
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ watchExits = 1, 0; unfinishedReads = 1 })
@@ -210,12 +241,12 @@ foreach ($endpoint in 'runs[?]', 'jobs[?]', 'artifacts[?]') {
     $result = Invoke-Verify -State @{ fail = "api */$endpoint*" }
     Assert-Case "stops when $endpoint fails" ($result.dispatches -eq 0 -and $result.error -match 'GitHub CLI failed') $result
 }
-$result = Invoke-Verify -Parameters @{ Wait = $true } -State @{ runs = @(); dispatchedHead = 'b' * 40 }
+$result = Invoke-Verify -Parameters @{ Wait = $true } -State @{ runs = @(); dispatchedHead = 'b' * 40; laterHead = 'b' * 40 }
 Assert-Case 'waits for its own run when the branch moves during dispatch' ($result.dispatches -eq 1 -and
     $result.calls -match 'run watch 900 ' -and $result.calls -notmatch 'run watch 100 ' -and
     -not $result.error -and $result.exit -eq 0 -and
     $result.output -match "Started run 900 for main at b{40}" -and
-    $result.output -match "main moved from $tested during dispatch") $result
+    $result.output -match "main moved from $tested during dispatch" -and $result.output -notmatch 'is now at') $result
 
 Write-Host "$($script:checks - $script:failures) of $($script:checks) verify.ps1 cases passed."
 if ($script:failures) { exit 1 }

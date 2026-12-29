@@ -33,6 +33,10 @@ function Get-Api {
     Invoke-GitHub @('api', "repos/$repository/$Path") | ConvertFrom-Json
 }
 
+function Get-BranchSha {
+    (Get-Api "git/ref/heads/$([Uri]::EscapeDataString($Ref))").object.sha
+}
+
 function Test-OrdinaryRun {
     param($Run)
     $Run.display_title -cmatch '^Build and test\s\S+$'
@@ -52,35 +56,45 @@ function Find-Run {
     }
 }
 
-# Returns why a run cannot replace a new one, or nothing when it can.
+# Returns why a run cannot replace a new one, or nothing when it can. Missing details count against it.
+# A run that passes every check also gets a summary of what was checked.
 function Get-RunProblem {
     param($Run, [switch]$AllowUnfinished)
+    if ($Run.status -eq 'completed' -and $Run.conclusion -ne 'success') { return "it ended as '$($Run.conclusion)'" }
     if (-not (Test-OrdinaryRun $Run)) { return 'it was not an ordinary validation run' }
     if ($Run.run_attempt -ne 1) { return 'it was rerun and may mix evidence from different attempts' }
     if ($Run.status -ne 'completed') {
         if ($AllowUnfinished) { return }
         return 'it has not finished'
     }
-    if ($Run.conclusion -ne 'success') { return "it ended as '$($Run.conclusion)'" }
     $jobs = (Get-Api "actions/runs/$($Run.id)/attempts/1/jobs?per_page=100").jobs
-    if ($jobs | Where-Object { $_.name -cin $signingJobs -and $_.conclusion -ne 'skipped' }) { return 'it ran a signing job' }
-    if (-not ($jobs | Where-Object { $_.name -ceq $gate -and $_.conclusion -eq 'success' })) { return "'$gate' did not pass" }
-    $available = (Get-Api "actions/runs/$($Run.id)/artifacts?per_page=100").artifacts |
-        Where-Object { -not $_.expired } | ForEach-Object { $_.name }
+    foreach ($name in $signingJobs) {
+        $conclusion = ($jobs | Where-Object { $_.name -ceq $name }).conclusion
+        if ("$conclusion" -cne 'skipped') { return "'$name' is not listed as skipped" }
+    }
+    $passed = @($jobs | Where-Object { $_.name -ceq $gate -and $_.conclusion -eq 'success' })
+    if ($passed.Count -ne 1) { return "'$gate' did not pass" }
+    $available = @((Get-Api "actions/runs/$($Run.id)/artifacts?per_page=100").artifacts |
+        Where-Object { $_.expired -eq $false } | ForEach-Object { $_.name })
     $missing = $requiredArtifacts | Where-Object { $_ -cnotin $available }
     if ($missing) { return "its evidence is missing or expired: $($missing -join ', ')" }
+    $elapsed = try {
+        '{0:h\:mm\:ss}' -f ([DateTimeOffset]$passed[0].completed_at - [DateTimeOffset]$Run.run_started_at)
+    } catch { 'an unknown time' }
+    $Run | Add-Member -NotePropertyName summary -NotePropertyValue ("Run $($Run.id) passed '$gate' for $($Run.head_sha) " +
+        "in $elapsed. $($available.Count) artifacts are available, including all $($requiredArtifacts.Count) required.")
 }
 
 Get-Command gh -ErrorAction Stop | Out-Null
 $sha = $null
-$reused = $false
+$found = $null
 $followed = $false
 if ($RunId) {
     if ($RunId -notmatch '^\d+$') { throw 'RunId must be a numeric GitHub Actions run ID.' }
     if ($SignedCandidate -or $Fresh) { throw 'SignedCandidate and Fresh apply to a new dispatch. Follow an existing run with -RunId and -Wait.' }
 } elseif (-not $Fresh -and -not $SignedCandidate) {
     try {
-        $sha = (Get-Api "git/ref/heads/$([Uri]::EscapeDataString($Ref))").object.sha
+        $sha = Get-BranchSha
     } catch {
         throw "Cannot read branch '$Ref' in $repository. Push it first, or check 'gh auth status'. $_"
     }
@@ -97,7 +111,6 @@ if ($RunId) {
         } else {
             $RunId = [string]$found.id
             $followed = $found.status -ne 'completed'
-            $reused = -not $followed
             $action = if ($followed) { 'Following unfinished' } else { 'Reusing passed' }
             Write-Host "$action run $RunId for $Ref at $sha. Use -Fresh to force a new run."
         }
@@ -127,12 +140,13 @@ if (-not $RunId) {
     if ($sha -and $match.headSha -cne $sha) {
         Write-Warning "$Ref moved from $sha during dispatch. This run tests the newer commit."
     }
+    $sha = $match.headSha
 }
 
 Write-Host "Validation runs on GitHub Actions. No local build or USB write is performed."
 Write-Host "https://github.com/$repository/actions/runs/$RunId"
 Write-Host "Download evidence when the run finishes: gh run download $RunId --repo $repository --dir validation-$RunId"
-if ($Wait -and -not $reused) {
+if ($Wait -and -not $found.summary) {
     for ($retries = 3; ; $retries--) {
         & gh run watch $RunId --repo $repository --exit-status
         $watchExit = $LASTEXITCODE
@@ -144,8 +158,21 @@ if ($Wait -and -not $reused) {
         Start-Sleep -Seconds 10
     }
     if ($followed) {
-        $problem = Get-RunProblem (Get-Api "actions/runs/$RunId")
-        if ($problem) { throw "Run $RunId cannot be used as validation: $problem. Use -Fresh for a new run." }
+        # Another run may have tested this commit during the wait. The newest one still decides.
+        $found = Get-Api "actions/runs/$RunId"
+        $newest = Find-Run $sha
+        if ($newest -and [string]$newest.id -ne $RunId) {
+            $found = $newest
+            $RunId = [string]$newest.id
+            Write-Host "A newer run of this commit now decides: https://github.com/$repository/actions/runs/$RunId"
+        }
+        $problem = Get-RunProblem $found
+        if ($problem) { throw "Run $RunId cannot be used as validation: $problem. Run this command again." }
+    }
+    if ($sha) {
+        $head = try { Get-BranchSha } catch { $null }  # Only a notice, so a failed lookup must not fail the run.
+        if ($head -and $head -cne $sha) { Write-Warning "$Ref is now at $head. This result covers only $sha." }
     }
 }
-Invoke-GitHub @('run', 'view', $RunId, '--repo', $repository)
+# The checks already fetched everything a passed run needs to show. gh run view takes several more seconds.
+if ($found.summary) { $found.summary } else { Invoke-GitHub @('run', 'view', $RunId, '--repo', $repository) }
