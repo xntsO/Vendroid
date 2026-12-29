@@ -87,19 +87,6 @@ class LinuxBootFilesTest(unittest.TestCase):
         self.assertTrue(all(isinstance(value, str) for item in config["control"] for value in item.values()))
         self.assertEqual(result["conf_replace"], config["conf_replace"])
 
-    def test_removal_deletes_only_the_linux_files(self):
-        firmware.prepare_linux_boot_files(self.root, self.iso)
-        keep = self.root / "keep.txt"
-        keep.write_text("ordinary file", encoding="utf-8")
-
-        firmware.remove_linux_boot_files(self.root)
-        firmware.remove_linux_boot_files(self.root)
-
-        self.assertFalse((self.root / firmware.LINUX_IMAGE.lstrip("/")).exists())
-        self.assertFalse((self.root / firmware.LINUX_BOOT_CONFIG.lstrip("/")).exists())
-        self.assertFalse((self.root / firmware.LINUX_SYSLINUX_CONFIG.lstrip("/")).exists())
-        self.assertTrue(keep.exists())
-
     def test_rejects_a_non_iso_and_an_unmounted_root(self):
         not_iso = self.iso.with_name("not-an.iso")
         not_iso.write_bytes(b"\0" * 40000)

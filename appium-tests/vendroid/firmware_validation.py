@@ -141,8 +141,8 @@ def _linux_fixture_paths(mount_root: str | Path) -> tuple[Path, Path, Path, Path
 def prepare_linux_boot_files(mount_root: str | Path, linux_iso: str | Path) -> dict:
     """Copy the pinned Alpine ISO and make Ventoy boot it with a serial console.
 
-    Replaces /ventoy/ventoy.json. Call prepare_boot_files afterwards to restore the
-    GRUB probe for later checkpoints. The caller verifies the ISO's pinned SHA-256.
+    Replaces /ventoy/ventoy.json on the private Linux checkpoint only.
+    The caller verifies the ISO's pinned SHA-256 before copying.
     https://www.ventoy.net/en/plugin_bootconf_replace.html
     """
     root, destination, boot_config, syslinux_config, config_path = _linux_fixture_paths(mount_root)
@@ -173,13 +173,6 @@ def prepare_linux_boot_files(mount_root: str | Path, linux_iso: str | Path) -> d
     return {"linux_iso": str(destination), "boot_config": str(boot_config),
             "syslinux_config": str(syslinux_config), "ventoy_json": str(config_path),
             "control": config["control"], "conf_replace": config["conf_replace"]}
-
-
-def remove_linux_boot_files(mount_root: str | Path) -> None:
-    """Delete the Alpine ISO and its boot entries. The caller restores ventoy.json."""
-    _, destination, boot_config, syslinux_config, _ = _linux_fixture_paths(mount_root)
-    for path in (destination, boot_config, syslinux_config):
-        path.unlink(missing_ok=True)
 
 
 def _check_detached_disk(image: Path) -> None:
