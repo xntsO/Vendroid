@@ -319,7 +319,7 @@ def _boot_mode(
     image: Path, directory: Path, mode: str, qemu: str, *,
     state=None, timeout: int = BOOT_TIMEOUT_SECONDS, accelerator: str = "tcg",
     failure_message: str = "Probe marker or matching firmware line missing from guest serial output",
-    usb_controller: str = "ehci", machine: str = "pc", firmware: dict | None = None, stop_on=None,
+    usb_controller: str = "ehci", machine: str = "pc", firmware: dict | None = None, stop_on=None, cancel=None,
 ) -> dict:
     """Boot once and watch the guest serial console.
 
@@ -372,6 +372,9 @@ def _boot_mode(
                 deadline = time.monotonic() + timeout
                 stopping = False
                 while True:
+                    if cancel is not None and cancel.is_set():
+                        result["cancelled"] = True
+                        break
                     # Only guest serial output counts. Never search QEMU's own log.
                     text = serial.read_text(encoding="utf-8", errors="replace")
                     result.update(state(text.splitlines()))
@@ -390,7 +393,7 @@ def _boot_mode(
                         break
                     time.sleep(0.2)
             finally:
-                if not result["passed"] and process.poll() is None:
+                if not result["passed"] and not result.get("cancelled") and process.poll() is None:
                     try:
                         screenshot = directory / "screen.ppm"
                         _capture_screen(qmp_path, screenshot)
@@ -400,7 +403,7 @@ def _boot_mode(
                 _stop_process(process)
                 result["returncode"] = process.returncode
         if not result["passed"]:
-            result["error"] = failure_message
+            result["error"] = "Checkpoint cancelled" if result.get("cancelled") else failure_message
     except (OSError, subprocess.SubprocessError) as error:
         result["passed"] = False
         result["error"] = str(error)
@@ -456,20 +459,23 @@ def _verify_boot_modes(image_path, output_dir, modes, *, prefix, metadata, **opt
 
 def verify_firmware_boot(
     image_path: str | Path, output_dir: str | Path, modes: tuple[str, ...] = ("bios", "uefi"),
+    *, checkpoint=None, cancel=None,
 ) -> dict:
     """Require the GRUB marker and matching firmware from the USB disk in each mode."""
     return _verify_boot_modes(image_path, output_dir, modes, prefix="firmware-",
-                              metadata={"marker": BOOT_MARKER, "limitations": list(LIMITATIONS)})
+                              metadata={"marker": BOOT_MARKER, "limitations": list(LIMITATIONS),
+                                        "checkpoint": checkpoint}, cancel=cancel)
 
 
 def verify_linux_boot(
     image_path: str | Path, output_dir: str | Path, modes: tuple[str, ...] = ("bios", "uefi"),
+    *, checkpoint=None, cancel=None,
 ) -> dict:
     """Require Alpine's issue banner and getty prompt after Ventoy mounts the ISO."""
     return _verify_boot_modes(
         image_path, output_dir, modes, prefix="linux-",
         metadata={"linux_image": LINUX_IMAGE, "banner": LINUX_BANNER, "login_prompt": LINUX_LOGIN_PROMPT,
-                  "limitations": list(LINUX_LIMITATIONS)},
+                  "limitations": list(LINUX_LIMITATIONS), "checkpoint": checkpoint}, cancel=cancel,
         state=linux_boot_state, timeout=LINUX_BOOT_TIMEOUT_SECONDS, usb_controller=LINUX_BOOT_CONTROLLER,
         failure_message="Alpine banner or login prompt missing from guest serial output",
     )

@@ -484,6 +484,19 @@ class BootLoopTest(unittest.TestCase):
                 failure_message="negative", stop_on=lambda text: bool(firmware.secure_boot_rejections(text)),
             )
 
+    def test_cancelled_boot_terminates_its_process_without_waiting_for_guest_timeout(self):
+        cancelled = threading.Event()
+        cancelled.set()
+        result = firmware._boot_mode(self.root / "disk.img", self.root / "cancelled", "bios", str(self.qemu),
+                                     timeout=30, cancel=cancelled)
+        self.assertTrue(result["launched"])
+        self.assertTrue(result["cancelled"])
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["timed_out"])
+        self.assertIsNotNone(result["returncode"])
+        self.assertNotIn("screenshot_error", result)
+        self.assertLess(result["elapsed_seconds"], 15)
+
     def test_a_refusal_stops_the_run_after_the_grace_period(self):
         result = self.run_boot("BdsDxe: failed to load Boot0001: Access Denied\n", "refused")
         self.assertEqual((False, False, True, True), (result["passed"], result["timed_out"],

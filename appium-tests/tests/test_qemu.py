@@ -12,6 +12,7 @@ import pytest
 
 from vendroid import actions as app
 from vendroid import package_name
+from vendroid.boot_queue import BootQueue
 from vendroid.config import Config
 from vendroid.fixtures import appium_service, driver, qemu
 from vendroid.disk_validation import (
@@ -20,11 +21,12 @@ from vendroid.disk_validation import (
     verify_cleared_exfat, verify_cleared_unallocated,
 )
 from vendroid.firmware_validation import (
-    SecureBootError, linux_boot_required, prepare_boot_files, prepare_linux_boot_files, remove_linux_boot_files,
-    secure_boot_required, validate_secure_boot, verify_firmware_boot, verify_linux_boot,
+    SecureBootError, linux_boot_required, prepare_boot_files, secure_boot_required, validate_secure_boot,
 )
 from vendroid.service_recording import ServiceRecording
-from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, configured_profile, configured_version
+from vendroid.validation_profiles import (
+    CARD_BYTES, LARGE_DRIVE_BYTES, LIFECYCLE_BYTES, configured_profile, configured_version,
+)
 from vendroid.utils import (
     capture_failure_screen, get_wait, guest_usb_attachment, hide_touch_indicators, restore_touch_indicators,
     used, wait_for_element,
@@ -134,8 +136,7 @@ def validation_bus(qemu, guest_log):
 def validation_drive(qemu, request, validation_bus, guest_log):
     with tempfile.TemporaryDirectory(prefix="vendroid-validation-") as directory:
         path = Path(directory) / "usb.img"
-        # The Linux boot copies a 370 MB ISO to the data partition; the sparse image stays cheap.
-        default_size = (1024 if linux_boot_required(validation_bus) else 256) * 1024 * 1024
+        default_size = LIFECYCLE_BYTES[validation_bus.removesuffix(".0")]
         with path.open("wb") as image:
             image.truncate(getattr(request, "param", default_size))
         drive = ValidationDrive(qemu, path, "validation-usb", validation_bus, guest_log)
@@ -194,10 +195,14 @@ def test_ventoy_lifecycle_and_firmware(
     driver: appium.webdriver.Remote,
     validation_drive,
 ):
-    drive = validation_drive
+    evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
+    with BootQueue(validation_drive.path, evidence) as boots:
+        _verify_lifecycle(driver, validation_drive, evidence, boots)
+
+
+def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     profile = configured_profile()
     style = profile.layout
-    evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
     evidence.mkdir(parents=True, exist_ok=True)
     identity = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus}
     report = {**identity, "checkpoints": []}
@@ -268,7 +273,6 @@ def test_ventoy_lifecycle_and_firmware(
         prepare_boot_files(root, Path(os.environ["VENDROID_BOOT_PROBE_ISO"]))
     (evidence / "preservation-sha256.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     record("install-and-file-copy", baseline)
-    record("boot-after-install", verify_firmware_boot(drive.path, evidence / "boot-install"))
     secure_boot_error = None
     if secure_boot_required(drive.bus):
         # Vendroid installs Ventoy with Secure Boot support. Enforced OVMF must boot the probe
@@ -286,18 +290,12 @@ def test_ventoy_lifecycle_and_firmware(
             secure_boot["error"] = str(error)
             secure_boot["boot"] = getattr(error, "report", None)
         (evidence / "secure-boot.json").write_text(json.dumps(secure_boot, indent=2), encoding="utf-8")
+    # Secure Boot uses the detached original first. Only verified private
+    # copies can be booting while Android writes to the original again.
+    boots.submit("boot-after-install", "boot-install")
     if linux_boot_required(drive.bus):
-        # The GRUB probe stops before Linux. Alpine also exercises Ventoy's Linux hook,
-        # which must find this USB disk again and mount the ISO from the exFAT partition.
-        with mounted_data_partition(drive.path, writable=True) as root:
-            prepare_linux_boot_files(root, Path(os.environ["VENDROID_LINUX_BOOT_ISO"]))
-        # Both boots can outlast Appium's idle timeout while only the host is busy.
-        with appium_keepalive(driver):
-            linux_boot = verify_linux_boot(drive.path, evidence / "linux-boot-install")
-        record("linux-boot-after-install", linux_boot)
-        with mounted_data_partition(drive.path, writable=True) as root:
-            remove_linux_boot_files(root)
-            prepare_boot_files(root, Path(os.environ["VENDROID_BOOT_PROBE_ISO"]))
+        boots.submit("linux-boot-after-install", "linux-boot-install",
+                     linux_iso=Path(os.environ["VENDROID_LINUX_BOOT_ISO"]))
 
     drive.attach()
     restart_and_scan(driver)
@@ -308,7 +306,7 @@ def test_ventoy_lifecycle_and_firmware(
     complete_operation(driver, "Repair")
     drive.detach()
     verify_preserved("healthy-repair")
-    record("boot-after-healthy-repair", verify_firmware_boot(drive.path, evidence / "boot-healthy-repair"))
+    boots.submit("boot-after-healthy-repair", "boot-healthy-repair")
 
     if style == "gpt":
         for damaged_copy in ("primary", "backup"):
@@ -319,8 +317,7 @@ def test_ventoy_lifecycle_and_firmware(
             complete_operation(driver, "Repair")
             drive.detach()
             verify_preserved(f"{damaged_copy}-gpt-repair")
-            record(f"boot-after-{damaged_copy}-gpt-repair",
-                   verify_firmware_boot(drive.path, evidence / f"boot-{damaged_copy}-repair"))
+            boots.submit(f"boot-after-{damaged_copy}-gpt-repair", f"boot-{damaged_copy}-repair")
 
     fixtures = Path(os.environ["VENDROID_PAYLOAD_FIXTURES"])
     seed_payload(drive.path, fixtures / "ventoy-1.1.15-linux.tar.gz", style)
@@ -335,7 +332,7 @@ def test_ventoy_lifecycle_and_firmware(
     assert_detected_version(driver, os.environ["VENTOY_VERSION"])
     drive.detach()
     record("updated-version-detected")
-    record("boot-after-update", verify_firmware_boot(drive.path, evidence / "boot-update"))
+    boots.submit("boot-after-update", "boot-update")
 
     # No real release is newer than the bundled one: the official boot files relabelled 1.1.99.
     seed_payload(drive.path, fixtures / f"ventoy-{NEWER_FIXTURE_VERSION}-linux.tar.gz", style)
@@ -368,10 +365,14 @@ def test_ventoy_lifecycle_and_firmware(
     }, indent=2), encoding="utf-8")
     assert after_boot == before_boot, "Boot code changed while downgrade was blocked"
     verify_preserved("newer-version-blocked-and-preserved")
-    report["passed"] = True
-    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    with appium_keepalive(driver):
+        completed = boots.results()
+    for name, details in completed.items():
+        record(name, details)
     if secure_boot_error is not None:
         raise secure_boot_error
+    report["passed"] = True
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
 @pytest.mark.qemu
