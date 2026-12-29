@@ -76,7 +76,7 @@ jobs:
           VENDROID_KEY_PASSWORD: ${{ secrets.VENDROID_KEY_PASSWORD }}
         run: python3 scripts/play/export_signing_key.py --output-dir pepk-export --commit "$GITHUB_SHA"
       - name: Retain only the Google-encrypted export and public evidence
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-google-play-key-import
           path: |
@@ -102,7 +102,7 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3
           sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
             grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools xz-utils qemu-system-x86 ffmpeg
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Test CI timing and verification tools
         run: uv run --no-project --with PyYAML==6.0.3 python -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - name: Test validation selection and retries with a mock GitHub client
@@ -136,7 +136,7 @@ jobs:
           python3 -m unittest discover -s scripts/play -p 'test_*.py' -v
       - name: Test native library validation and SDK retries
         run: python3 -m unittest discover -s scripts/native -p 'test_*.py' -v
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Test first-party Ventoy mirror boundaries
@@ -169,7 +169,7 @@ jobs:
             "$current" "$VENTOY_VERSION" 1.1.99 vm-fixtures/ventoy-1.1.99-linux.tar.gz
           git rev-parse HEAD > vm-fixtures/commit.txt
           (cd vm-fixtures && sha256sum boot-probe.iso ventoy-*-linux.tar.gz > SHA256SUMS)
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: vendroid-ci-usb-fixtures
           path: vm-fixtures/
@@ -187,7 +187,7 @@ jobs:
       - name: Download and verify the pinned Ventoy and BusyBox source
         run: python3 scripts/licenses/prepare_sources.py --output third-party-source
       - name: Retain the files that accompany a release
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-third-party-source
           path: third-party-source/
@@ -220,7 +220,7 @@ jobs:
 
       - uses: android-actions/setup-android@v4
       - name: Cache pinned native downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .vendroid-cache/native-16kb/downloads
           key: native-downloads-${{ hashFiles('scripts/native/source-lock.json') }}
@@ -239,7 +239,7 @@ jobs:
             --output "$payload" "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/$payload"
           printf '%s  %s\n' "$VENTOY_SHA256" "$payload" | sha256sum --check --strict
           find native-16kb -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: vendroid-android-inputs
           path: inputs/
@@ -276,7 +276,7 @@ jobs:
           python3 scripts/native/verify.py "$apk" --output "app/build/reports/native/$VARIANT.json"
           python3 scripts/licenses/verify_apk.py "$apk" --output "app/build/reports/licenses/$VARIANT.json"
       - name: Upload APK for end-to-end tests
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-e2e-${{ matrix.channel }}-apk
           path: app/build/outputs/apk/foss/${{ matrix.variant }}/app-foss-${{ matrix.variant }}.apk
@@ -285,7 +285,7 @@ jobs:
           if-no-files-found: error
       - name: Upload APK verification reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: android-apk-verification-reports-${{ matrix.channel }}
           path: app/build/reports/
@@ -304,7 +304,7 @@ jobs:
       - uses: ./.github/actions/setup-validation-build
 
       - name: Cache Robolectric Android SDK jars
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
@@ -334,7 +334,7 @@ jobs:
 
       - name: Upload verification reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: android-verification-reports
           path: |
@@ -406,13 +406,13 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends "${packages[@]}"
 
       - name: Download test APK
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: apk
 
       - name: Download shared USB fixtures
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: vendroid-ci-usb-fixtures
           path: vm-fixtures
@@ -428,7 +428,7 @@ jobs:
           printf '%s\n' "$GITHUB_RUN_ID" > vm-outputs/run-id.txt
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
 
       - name: Fetch pinned Linux ISO for the real boot
         if: matrix.controller == 'xhci'
@@ -438,7 +438,7 @@ jobs:
           echo "92e3e4e4c6b8e265a889278de2a633c0f1456ca52820952666ecb395c3d23582  $VENDROID_LINUX_BOOT_ISO" | sha256sum --check --strict
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: lts/*
           cache: npm
@@ -453,7 +453,7 @@ jobs:
 
       - name: Restore Bliss OS cache
         id: bliss-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
@@ -480,7 +480,7 @@ jobs:
 
       - name: Save pristine Bliss OS cache
         if: steps.bliss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
@@ -492,7 +492,7 @@ jobs:
 
       - name: Upload QEMU validation evidence
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: qemu-diagnostics-${{ matrix.channel }}-${{ matrix.controller }}
           path: |
@@ -518,11 +518,11 @@ jobs:
       VENDROID_VERSION_CODE: ${{ needs.android-inputs.outputs.version_code }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: android-*-reports*
           path: validation-evidence
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: qemu-diagnostics-*
           path: validation-evidence
@@ -554,7 +554,7 @@ jobs:
       - name: Retain job and step timings
         if: github.workflow == 'Build and test' && github.run_attempt == 1
         continue-on-error: true
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-ci-timings
           path: ci-timings.json
@@ -709,7 +709,7 @@ jobs:
           (cd distribution && sha256sum vendroid-generated.apk > vendroid-generated.apk.sha256)
 
       - name: Upload signed distribution artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: vendroid-v${{ env.DISTRIBUTION_VERSION }}
           path: distribution/
@@ -722,7 +722,7 @@ jobs:
 
       - name: Download verified third-party source
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: vendroid-third-party-source
           path: third-party-source
