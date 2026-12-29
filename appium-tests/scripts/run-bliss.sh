@@ -77,27 +77,6 @@ git rev-parse HEAD > "$output/commit.txt"
 adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee "$output/package.txt"
 grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" "$output/package.txt"
 adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
-if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF_NAME:-} == ci/bliss-recovery-drill-a2bd444 &&
-      $VM_DIR == /appium-vm && $VENDROID_TEST_CHANNEL == preview && $VENDROID_TEST_USB_BUS == xhci.0 &&
-      ${1:-} != --fresh ]]; then
-    echo "::notice::Recovery drill only. Running a real lifecycle before replaying the failed disconnect from 52623007692."
-    uv run --locked --no-dev pytest -sv tests/test_qemu.py::test_ventoy_lifecycle_and_firmware \
-      --tb=native --junit-xml="$output/first-lifecycle.xml"
-    python3 - <<'PY'
-from pathlib import Path
-import shutil
-from tempfile import TemporaryDirectory
-from scripts.test_guest_crash import lost_guest
-output = Path("../vm-outputs")
-with TemporaryDirectory() as tmp:
-    path = Path(tmp)
-    lost_guest(path)
-    shutil.copy(path / "junit.xml", output)
-    shutil.copytree(path / "logcat", output / "logcat", dirs_exist_ok=True)
-(output / "drill.txt").write_text("Only the disconnect XML and failure trace are synthetic. See first-lifecycle.xml and validation/.")
-PY
-    exit 1
-fi
 # The home and locale suites use the same APK and initial VM on either controller.
 # The longer xHCI suite keeps its channel-specific storage and firmware coverage.
 if [ "$VENDROID_TEST_USB_BUS" = uhci.0 ]; then
