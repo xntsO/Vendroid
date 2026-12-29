@@ -42,16 +42,19 @@ PY""")
         script.write_text("#!/usr/bin/env bash\n" + body + "\n")
         script.chmod(0o755)
 
-    def launch(self, channel="preview", controller="uhci", exit_code=0):
+    def launch(self, channel="preview", controller="uhci", exit_code=0, extra_env=None):
+        env = {
+            **os.environ, "PATH": f"{self.root}:{os.environ['PATH']}",
+            "QEMU_QMP_PATH": str(self.root / "qmp"),
+            "QEMU_MONITOR_PATH": str(self.root / "monitor"),
+            "VENDROID_EXPECTED_VERSION": "1", "VENDROID_PACKAGE_NAME": "stub",
+            "VENDROID_TEST_USB_BUS": f"{controller}.0", "VENDROID_TEST_CHANNEL": channel,
+            "VM_DIR": str(self.root), "TEST_EXIT": str(exit_code),
+        }
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(["bash", str(self.scripts / "run-bliss.sh")], timeout=15,
-                              capture_output=True, text=True, env={
-                                  **os.environ, "PATH": f"{self.root}:{os.environ['PATH']}",
-                                  "QEMU_QMP_PATH": str(self.root / "qmp"),
-                                  "QEMU_MONITOR_PATH": str(self.root / "monitor"),
-                                  "VENDROID_EXPECTED_VERSION": "1", "VENDROID_PACKAGE_NAME": "stub",
-                                  "VENDROID_TEST_USB_BUS": f"{controller}.0", "VENDROID_TEST_CHANNEL": channel,
-                                  "VM_DIR": str(self.root), "TEST_EXIT": str(exit_code),
-                              })
+                              capture_output=True, text=True, env=env)
 
     def assert_guest_stopped(self):
         with self.assertRaises(ProcessLookupError):
@@ -63,6 +66,7 @@ PY""")
         calls = (self.root / "calls").read_text().splitlines()
         self.assertEqual(len(calls), 1)
         self.assertIn("tests/test_languages.py tests/test_qemu.py tests/test_vendroid_smoke.py", calls[0])
+        self.assertNotIn("SIGKILL", result.stderr)
         self.assert_guest_stopped()
 
     def test_preview_screenshots_follow_xhci_storage(self):
@@ -86,3 +90,21 @@ PY""")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exited before ADB", result.stderr)
         self.assertFalse((self.root / "calls").exists())
+
+    def test_guest_ignoring_sigterm_is_killed_after_bounded_wait(self):
+        self.stub("qemu-system-x86_64", """exec python3 - <<'PY'
+import os, signal, socket
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sockets = []
+for key in ("QEMU_MONITOR_PATH", "QEMU_QMP_PATH"):
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(os.environ[key])
+    sockets.append(sock)
+Path(os.environ["VM_DIR"], "guest.pid").write_text(str(os.getpid()))
+signal.pause()
+PY""")
+        result = self.launch(extra_env={"QEMU_STOP_TIMEOUT_SECONDS": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SIGKILL", result.stderr)
+        self.assert_guest_stopped()

@@ -25,10 +25,29 @@ qemu-system-x86_64 \
     -qmp "unix:$qmp,server=on,wait=off" \
     -monitor "unix:$monitor,server=on,wait=off" > "$output/qemu.log" 2>&1 &
 guest_pid=$!
+guest_alive() {
+    kill -0 "$guest_pid" 2>/dev/null || return 1
+    if [[ -d /proc ]]; then
+        local stat rest
+        { IFS= read -r stat < "/proc/$guest_pid/stat"; } 2>/dev/null || return 1
+        rest="${stat##*) }"
+        [[ "${rest%% *}" != Z ]]
+    fi
+}
 stop_guest() {
-    kill -TERM "$guest_pid" 2>/dev/null || true
-    wait "$guest_pid" || true
-    tail -n 30 "$output/qemu.log"
+    local deadline=$((SECONDS + ${QEMU_STOP_TIMEOUT_SECONDS:-10}))
+    if guest_alive; then
+        kill -TERM "$guest_pid" 2>/dev/null || true
+        while guest_alive && (( SECONDS < deadline )); do
+            sleep 0.2
+        done
+        if guest_alive; then
+            echo "Bliss QEMU ($guest_pid) did not stop on SIGTERM; sending SIGKILL" >&2
+            kill -KILL "$guest_pid" 2>/dev/null || true
+        fi
+    fi
+    wait "$guest_pid" 2>/dev/null || true
+    tail -n 30 "$output/qemu.log" 2>/dev/null || true
 }
 trap stop_guest EXIT
 trap 'exit 130' INT
