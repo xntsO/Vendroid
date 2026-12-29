@@ -97,6 +97,11 @@ class WorkflowTest(unittest.TestCase):
                     self.assertIn("timing", step["name"])
                 if "upload-artifact" in step.get("uses", "") and "continue-on-error" not in step:
                     self.assertEqual(step["with"]["if-no-files-found"], "error")
+                    # A retried producer replaces its own output, never a sibling's.
+                    self.assertEqual(step["with"]["overwrite"], "true")
+                    for axis in JOBS[name].get("strategy", {}).get("matrix", {}):
+                        if axis != "include":
+                            self.assertIn(f"matrix.{axis}", step["with"]["name"])
 
     def test_every_appium_test_module_has_an_execution_path(self):
         appium = ROOT / "appium-tests"

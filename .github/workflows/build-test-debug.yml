@@ -172,6 +172,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: vendroid-ci-usb-fixtures
+          overwrite: true
           path: vm-fixtures/
           compression-level: 0
           retention-days: 5
@@ -190,6 +191,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: vendroid-third-party-source
+          overwrite: true
           path: third-party-source/
           compression-level: 0
           if-no-files-found: error
@@ -242,6 +244,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: vendroid-android-inputs
+          overwrite: true
           path: inputs/
           compression-level: 0
           if-no-files-found: error
@@ -279,6 +282,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: vendroid-e2e-${{ matrix.channel }}-apk
+          overwrite: true
           path: app/build/outputs/apk/foss/${{ matrix.variant }}/app-foss-${{ matrix.variant }}.apk
           compression-level: 0
           retention-days: 30
@@ -288,6 +292,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: android-apk-verification-reports-${{ matrix.channel }}
+          overwrite: true
           path: app/build/reports/
           if-no-files-found: error
           retention-days: 30
@@ -337,6 +342,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: android-verification-reports
+          overwrite: true
           path: |
             app/build/reports/
             app/build/test-results/
@@ -495,6 +501,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: qemu-diagnostics-${{ matrix.channel }}-${{ matrix.controller }}
+          overwrite: true
           path: |
             vm-outputs/validation/
             vm-outputs/*.txt
