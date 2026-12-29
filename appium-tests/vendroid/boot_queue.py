@@ -1,7 +1,9 @@
 """Overlap Android work with one paired BIOS/UEFI boot at a time."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +20,30 @@ from vendroid.firmware_validation import (
 def _sha256(image: Path):
     with image.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run_lifecycle(image: Path, evidence: Path, exercise, *, defer_to: ExitStack | None = None):
+    """Run Android operations now. Only successful submissions can outlive this disk."""
+    with ExitStack() as active:
+        boots = active.enter_context(BootQueue(image, evidence))
+        report = exercise(boots)
+
+        def finish():
+            started = time.monotonic()
+            results = boots.results()  # Propagate every worker failure before marking the report complete.
+            if not results:
+                raise RuntimeError("No lifecycle firmware checkpoints were submitted")
+            report["firmware_wait_seconds"] = round(time.monotonic() - started, 3)
+            for name, details in results.items():
+                report["checkpoints"].append({"name": name, "passed": True, "details": details})
+            report["passed"] = True
+            (evidence / "lifecycle.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+        active.callback(finish)
+        if defer_to is not None:
+            # Transfer both the result check and worker cleanup. A failed Android
+            # operation instead unwinds 'active' immediately and cancels all boots.
+            defer_to.enter_context(active.pop_all())
 
 
 class BootQueue:

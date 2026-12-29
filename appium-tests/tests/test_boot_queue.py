@@ -1,7 +1,8 @@
 """Stdlib-only tests for the background firmware boot queue, without QEMU or Android."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,7 +13,7 @@ import unittest
 from unittest import mock
 
 from vendroid import boot_queue
-from vendroid.boot_queue import BootQueue
+from vendroid.boot_queue import BootQueue, run_lifecycle
 from vendroid.firmware_validation import FirmwareBootError
 
 
@@ -38,6 +39,44 @@ class BootQueueTest(unittest.TestCase):
         self.disk.write_bytes(_dummy_disk_bytes(1))
         self.evidence = self.root / "evidence"
         self.evidence.mkdir()
+
+    def exercise(self, queue):
+        queue.submit("boot-after-install", "boot-install")
+        return {"passed": False, "checkpoints": []}
+
+    def test_deferred_results_survive_disk_teardown_and_finish_once(self):
+        report = self.evidence / "lifecycle.json"
+        release = threading.Event()
+
+        def boot(clone, *args, **kwargs):
+            self.assertTrue(release.wait(timeout=5))
+            self.assertEqual(clone.read_bytes(), _dummy_disk_bytes())
+            return {"passed": True}
+
+        with mock.patch.object(boot_queue, "verify_firmware_boot", side_effect=boot), ExitStack() as pending:
+            run_lifecycle(self.disk, self.evidence, self.exercise, defer_to=pending)
+            self.disk.unlink()
+            self.assertFalse(report.exists())
+            release.set()
+            pending.close()  # An additional Secure Boot test needs exclusive access.
+            outcome = json.loads(report.read_text())
+            self.assertTrue(outcome["passed"])
+            self.assertGreaterEqual(outcome["firmware_wait_seconds"], 0)
+            self.assertEqual([step["name"] for step in outcome["checkpoints"]], ["boot-after-install"])
+
+    def test_failed_deferred_boot_fails_module_teardown_without_passing_evidence(self):
+        with mock.patch.object(boot_queue, "verify_firmware_boot", return_value={"passed": False}):
+            with self.assertRaisesRegex(RuntimeError, "boot-after-install"):
+                with ExitStack() as pending:
+                    run_lifecycle(self.disk, self.evidence, self.exercise, defer_to=pending)
+        self.assertFalse((self.evidence / "lifecycle.json").exists())
+
+    def test_direct_lifecycle_requires_boot_results_before_returning(self):
+        with self.assertRaisesRegex(RuntimeError, "No lifecycle"):
+            run_lifecycle(self.disk, self.evidence, lambda queue: {})
+        with mock.patch.object(boot_queue, "verify_firmware_boot", return_value={"passed": True}):
+            run_lifecycle(self.disk, self.evidence, self.exercise)
+        self.assertTrue(json.loads((self.evidence / "lifecycle.json").read_text())["passed"])
 
     def test_submission_order_provenance_and_source_mutation_isolation(self):
         first_bytes = _dummy_disk_bytes(1)
