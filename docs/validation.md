@@ -4,7 +4,7 @@ The owner has one physical USB drive. Routine regression checks run in GitHub Ac
 
 ## One command
 
-PRs targeting `main` or `release/*` start full validation on opening, reopening and each new commit. Pushes to those branches also run automatically. A newer commit supersedes an older check on that PR or branch. Manual requests and signing run independently. No command is needed to start a PR check.
+PRs targeting `main` or `release/*` start full validation on opening, reopening and each new commit. Pushes to those branches also run automatically. A newer commit supersedes an older check on that PR, branch or release tag. Separate manual requests run independently. No command is needed to start a PR check.
 
 For a pushed branch, sign into GitHub CLI and run the following from the checkout.
 

@@ -41,7 +41,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(CI["run-name"].endswith("}} ${{ inputs.validation_id || github.sha }}"))
         self.assertIn("github.ref", CI["concurrency"]["group"])
         self.assertIn("github.run_id", CI["concurrency"]["group"])
-        self.assertNotIn("workflow_dispatch", CI["concurrency"]["cancel-in-progress"])
+        self.assertEqual(CI["concurrency"]["cancel-in-progress"],
+                         "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}")
 
     def test_betas_verify_on_publication_and_signing_requires_validation(self):
         self.assertEqual(CI["on"]["push"]["tags"], ["v*", "!v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"])
