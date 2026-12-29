@@ -97,6 +97,7 @@ jobs:
     # Its active validation jobs retain contents:read; no signing secrets are passed.
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/build-test-debug.yml
 
   bundle:
