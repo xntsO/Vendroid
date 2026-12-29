@@ -10,6 +10,10 @@ echo "Connecting to ADB on $ADB_HOST"
 
 # Wait for ADB to show up
 for _ in {1..60}; do
+    if [[ -n "${1:-}" ]] && ! kill -0 "$1" 2>/dev/null; then
+        echo "Bliss QEMU exited before ADB became ready" >&2
+        exit 1
+    fi
     if ! adb connect "$ADB_HOST"; then
         sleep 3
         continue

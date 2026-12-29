@@ -105,6 +105,6 @@ class WorkflowTest(unittest.TestCase):
                     pending.add(step["id"])
                 if "wait" in step:
                     pending.remove(step["wait"])
-                if "qemu-kvm-action/start" in step.get("uses", "") or "check_mjpeg_recording" in step.get("run", ""):
+                if "run-bliss.sh" in step.get("run", "") or "check_mjpeg_recording" in step.get("run", ""):
                     self.assertFalse(pending)
             self.assertFalse(pending)

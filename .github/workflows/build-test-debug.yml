@@ -127,7 +127,9 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_service_recording.py -v
       - name: Test bounded VM preparation
         working-directory: appium-tests
-        run: python3 -m unittest discover -s scripts -p test_prepare_vm.py -v
+        run: |
+          python3 -m unittest discover -s scripts -p test_prepare_vm.py -v
+          python3 -m unittest discover -s scripts -p test_run_bliss.py -v
       - name: Test Google Play publishing boundaries
         run: |
           python3 -m pip install -r scripts/play/requirements.txt
@@ -482,76 +484,10 @@ jobs:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
 
-      # Packages are already installed above. The all-in-one action repeats apt
-      # and installs the desktop recording stack even for headless runs.
-      - name: Start Bliss OS
-        id: bliss
-        uses: etchdroid/qemu-kvm-action/start@v1
-        with:
-          kernel: ${{ env.VM_DIR }}/kernel
-          initrd: ${{ env.VM_DIR }}/initrd.img
-          cmdline: root=/dev/ram0 androidboot.selinux=permissive console=ttyS0 FFMPEG_CODEC=1 FFMPEG_PREFER_C2=1
-          flags: |
-            -chardev
-            stdio,id=char0,logfile=vm-outputs/serial.log,signal=off
-            -serial
-            chardev:char0
-            -netdev
-            user,id=network,hostfwd=tcp::5556-:5555
-            -device
-            virtio-net-pci,netdev=network
-            -device
-            virtio-vga
-            -display
-            none
-            -drive
-            index=0,if=virtio,id=system,file=${{ env.VM_DIR }}/system.efs,format=raw,readonly=on
-            -usb
-            -device
-            usb-tablet,bus=usb-bus.0
-            -device
-            nec-usb-xhci,id=xhci
-            -device
-            ich9-usb-uhci1,id=uhci
-            -drive
-            if=none,id=usbstick,file=${{ env.VM_DIR }}/usb-storage.qcow2,format=qcow2
-            -device
-            usb-storage,id=usbstick,bus=xhci.0,drive=usbstick,removable=on
-            -qmp
-            unix:/tmp/qmp.sock,server=on,wait=off
-            -monitor
-            unix:/tmp/qemu-monitor.sock,server=on,wait=off
       - name: Run Appium and USB tests
-        working-directory: appium-tests
-        shell: bash
         run: |
-          export LOGCAT_DIR="$PWD/../vm-outputs/logcat"
-          ./scripts/wait-vm-startup.sh
-          adb install -r ../apk/*.apk
-          sha256sum ../apk/*.apk > ../vm-outputs/apk.sha256
-          git rev-parse HEAD > ../vm-outputs/commit.txt
-          adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee ../vm-outputs/package.txt
-          grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" ../vm-outputs/package.txt
-          adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
-          # The home and locale suites use the same APK and initial VM on either controller.
-          # The longer xHCI suite keeps its channel-specific storage and firmware coverage.
-          if [ "$VENDROID_TEST_USB_BUS" = uhci.0 ]; then
-            uv run --locked --no-dev pytest -sv tests/test_languages.py tests/test_qemu.py tests/test_vendroid_smoke.py \
-              --durations=10 --tb=native --junit-xml=../vm-outputs/junit.xml
-          else
-            uv run --locked --no-dev pytest -sv tests/test_qemu.py \
-              --durations=10 --tb=native --junit-xml=../vm-outputs/junit.xml
-          fi
-          if [ "$VENDROID_TEST_USB_BUS" = xhci.0 ] && [ "$VENDROID_TEST_CHANNEL" != gpt-candidate ]; then
-            uv run --locked --no-dev pytest -sv tests/test_store_screenshots.py \
-              --tb=native --junit-xml=../vm-outputs/store-screenshots-junit.xml
-          fi
-
-      - name: Stop Bliss OS
-        if: always() && steps.bliss.outputs.run-id != ''
-        uses: etchdroid/qemu-kvm-action/stop@v1
-        with:
-          run-id: ${{ steps.bliss.outputs.run-id }}
+          sudo chown "$(id -u)" /dev/kvm
+          bash appium-tests/scripts/run-bliss.sh
 
       - name: Upload QEMU validation evidence
         if: always()
