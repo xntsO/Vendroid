@@ -7,6 +7,7 @@ Ubuntu runtime dependencies: qemu-system-x86, seabios, ovmf. validate_secure_boo
 also needs virt-fw-vars from the pinned virt-firmware PyPI release.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -409,20 +410,17 @@ def _boot_mode(
     return result
 
 
-def verify_firmware_boot(
-    image_path: str | Path, output_dir: str | Path, modes: tuple[str, ...] = ("bios", "uefi"),
-) -> dict:
-    """Boot only the detached raw candidate disk, once per requested firmware.
+def linux_boot_required(usb_bus: str) -> bool:
+    """Lifecycle jobs on this controller must record linux-boot-after-install."""
+    return usb_bus == f"{LINUX_BOOT_CONTROLLER}.0"
 
-    Returns a JSON-compatible report on success. On boot/setup failure, raises
-    FirmwareBootError with the same report in .report after trying every mode.
-    Invalid arguments or failed detachment checks raise ValueError/OSError.
-    Each call creates a fresh subdirectory with report.json and per-mode logs,
-    commands, timings and private OVMF variables. TCG needs no KVM access and
-    uses no Bliss monitor, network, display, or ports. Budget 180s per mode plus
-    at most 10s of termination grace. QEMU -snapshot protects the candidate.
-    No ISO/CD drive or direct kernel/firmware payload bypass is attached.
-    """
+
+def boot_accelerator() -> str:
+    return "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+
+
+def _verify_boot_modes(image_path, output_dir, modes, *, prefix, metadata, **options):
+    """Boot a detached disk under independent firmware snapshots, then join before reuse."""
     modes = tuple(modes)
     if not modes or len(set(modes)) != len(modes) or any(mode not in ("bios", "uefi") for mode in modes):
         raise ValueError("modes must contain unique entries from ('bios', 'uefi') and cannot be empty")
@@ -433,78 +431,48 @@ def verify_firmware_boot(
     qemu = shutil.which("qemu-system-x86_64")
     if qemu is None:
         raise FileNotFoundError("qemu-system-x86_64 is required")
+    accelerator = boot_accelerator()
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    run = Path(tempfile.mkdtemp(prefix="firmware-", dir=output))
+    run = Path(tempfile.mkdtemp(prefix=prefix, dir=output))
+    # Each VM has its own -snapshot overlay, flash variables, QMP socket, logs and
+    # process group. Never unlock the backing image or hand it back to Android early.
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        boots = {mode: pool.submit(_boot_mode, image, run / mode, mode, qemu,
+                                   accelerator=accelerator, **options) for mode in modes}
+        results = {mode: boot.result() for mode, boot in boots.items()}
     report = {
-        "image_path": str(image), "image_format": "raw", "accelerator": "tcg",
-        "snapshot": True, "network": False, "secure_boot": False, "marker": BOOT_MARKER,
-        "limitations": list(LIMITATIONS), "report_path": str(run / "report.json"),
-        "passed": False, "modes": {},
+        **metadata, "image_path": str(image), "image_format": "raw", "accelerator": accelerator,
+        "snapshot": True, "network": False, "secure_boot": False, "report_path": str(run / "report.json"),
+        "elapsed_seconds": round(time.monotonic() - started, 3), "modes": results,
+        "passed": all(result["passed"] for result in results.values()),
     }
-    for mode in modes:
-        _check_detached_disk(image)
-        report["modes"][mode] = _boot_mode(image, run / mode, mode, qemu)
-    report["passed"] = all(result["passed"] for result in report["modes"].values())
     Path(report["report_path"]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if not report["passed"]:
         raise FirmwareBootError(report)
     return report
 
 
-def linux_boot_required(usb_bus: str) -> bool:
-    """Lifecycle jobs on this controller must record linux-boot-after-install."""
-    return usb_bus == f"{LINUX_BOOT_CONTROLLER}.0"
-
-
-def linux_boot_accelerator() -> str:
-    """KVM when the runner exposes it; the Linux boot is impractically slow under TCG."""
-    return "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+def verify_firmware_boot(
+    image_path: str | Path, output_dir: str | Path, modes: tuple[str, ...] = ("bios", "uefi"),
+) -> dict:
+    """Require the GRUB marker and matching firmware from the USB disk in each mode."""
+    return _verify_boot_modes(image_path, output_dir, modes, prefix="firmware-",
+                              metadata={"marker": BOOT_MARKER, "limitations": list(LIMITATIONS)})
 
 
 def verify_linux_boot(
     image_path: str | Path, output_dir: str | Path, modes: tuple[str, ...] = ("bios", "uefi"),
 ) -> dict:
-    """Boot the Alpine ISO from prepare_linux_boot_files to its login prompt.
-
-    Same contract as verify_firmware_boot, with a fresh linux-* subdirectory and
-    report.json. Passing requires Alpine's issue banner and getty prompt on the
-    guest serial console, which Ventoy's Linux hook reaches only after it finds
-    this USB disk and mounts the ISO. Budget 600s per mode.
-    """
-    modes = tuple(modes)
-    if not modes or len(set(modes)) != len(modes) or any(mode not in ("bios", "uefi") for mode in modes):
-        raise ValueError("modes must contain unique entries from ('bios', 'uefi') and cannot be empty")
-    if os.name != "posix" or not Path("/proc").is_dir():
-        raise ValueError("Linux boot validation requires the Linux CI runner")
-    image = Path(image_path).resolve(strict=True)
-    _check_detached_disk(image)
-    qemu = shutil.which("qemu-system-x86_64")
-    if qemu is None:
-        raise FileNotFoundError("qemu-system-x86_64 is required")
-    accelerator = linux_boot_accelerator()
-    output = Path(output_dir).resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    run = Path(tempfile.mkdtemp(prefix="linux-", dir=output))
-    report = {
-        "image_path": str(image), "image_format": "raw", "accelerator": accelerator,
-        "snapshot": True, "network": False, "secure_boot": False,
-        "linux_image": LINUX_IMAGE, "banner": LINUX_BANNER, "login_prompt": LINUX_LOGIN_PROMPT,
-        "limitations": list(LINUX_LIMITATIONS), "report_path": str(run / "report.json"),
-        "passed": False, "modes": {},
-    }
-    for mode in modes:
-        _check_detached_disk(image)
-        report["modes"][mode] = _boot_mode(
-            image, run / mode, mode, qemu, state=linux_boot_state, timeout=LINUX_BOOT_TIMEOUT_SECONDS,
-            accelerator=accelerator, failure_message="Alpine banner or login prompt missing from guest serial output",
-            usb_controller=LINUX_BOOT_CONTROLLER,
-        )
-    report["passed"] = all(result["passed"] for result in report["modes"].values())
-    Path(report["report_path"]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    if not report["passed"]:
-        raise FirmwareBootError(report)
-    return report
+    """Require Alpine's issue banner and getty prompt after Ventoy mounts the ISO."""
+    return _verify_boot_modes(
+        image_path, output_dir, modes, prefix="linux-",
+        metadata={"linux_image": LINUX_IMAGE, "banner": LINUX_BANNER, "login_prompt": LINUX_LOGIN_PROMPT,
+                  "limitations": list(LINUX_LIMITATIONS)},
+        state=linux_boot_state, timeout=LINUX_BOOT_TIMEOUT_SECONDS, usb_controller=LINUX_BOOT_CONTROLLER,
+        failure_message="Alpine banner or login prompt missing from guest serial output",
+    )
 
 
 # Owner of MokList entries that MokManager enrolls: shim's SHIM_LOCK_GUID.
@@ -626,7 +594,7 @@ def validate_secure_boot(
         if not firmware_file.is_file():
             raise FileNotFoundError(f"Install ovmf with {firmware_file.name}")
     tool = virt_fw_vars_tool()
-    accelerator = linux_boot_accelerator()
+    accelerator = boot_accelerator()
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="secureboot-", dir=output))
