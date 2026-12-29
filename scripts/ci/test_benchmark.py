@@ -221,6 +221,23 @@ class EvidenceTest(RunFixture):
         self.assertIn("4 CPUs | 0m 32s | 0m 20s | 0m 10s (2) | 0m 12s | 0m 01s |", report)
         self.assertIn("Not recorded | 0m 30s | 0m 20s | 0m 10s (2) | — | — |", report)
 
+    def test_write_intervals_are_nested_in_the_lifecycle_and_match_the_boot_checkpoints(self):
+        path = self.evidence / "qemu-diagnostics-stable-uhci/validation/lifecycle.json"
+        report = json.loads(path.read_text())
+        self.assertNotIn("Lifecycle writes", "\n".join(benchmark.render_phases(self.phases())))
+        report["write_seconds"] = {"install": 6.25, "update": 4.125}
+        path.write_text(json.dumps(report))
+        phases = self.phases()
+        row = next(r for r in phases["rows"] if r["job"].endswith("(stable, uhci)"))
+        self.assertEqual(report["write_seconds"], row["write_seconds"])
+        self.assertEqual(20.5, row["lifecycle"])
+        self.assertIn("6.2s | — | — | — | 4.1s |", "\n".join(benchmark.render_phases(phases)))
+        for wrong in (None, {}, {"update": 5}, {"install": 1, "update": 1, "extra": 2},
+                      *({"install": value, "update": 5} for value in (-1, True, "3", 16, float("nan")))):
+            with self.subTest(writes=wrong), self.assertRaisesRegex(ValueError, "inconsistent write"):
+                path.write_text(json.dumps({**report, "write_seconds": wrong}))
+                self.phases()
+
     def test_evidence_must_come_from_the_tested_revision(self):
         with self.assertRaisesRegex(ValueError, "another revision"):
             self.phases(tested_commit=self.run_info["head_sha"])
