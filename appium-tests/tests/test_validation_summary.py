@@ -292,16 +292,26 @@ class ValidationSummaryTest(unittest.TestCase):
         self.path("boot-install/firmware-fixture/uefi/serial.log").write_text(summary.BOOT_MARKER + "\n")
         self.assertFalse(self.result()[1])
 
-    def test_marker_does_not_hide_missing_probe_modules(self):
+    def test_marker_does_not_hide_missing_or_prohibited_probe_modules(self):
         for name in ("boot-install/firmware-fixture/uefi/serial.log",
                      "secure-boot/secureboot-fixture/positive/serial.log",
                      "secure-boot-disabled/secureboot-fixture/positive/serial.log"):
-            with self.subTest(name=name):
-                log = self.path(name, channel="preview")
-                original = log.read_bytes()
-                log.write_bytes(b"error: file `/boot/grub/x86_64-efi/part_bsd.mod' not found.\n" + original)
-                self.assertFalse(self.result()[1])
-                log.write_bytes(original)
+            log = self.path(name, channel="preview")
+            original = log.read_bytes()
+            for error_line in (
+                b"error: file `/boot/grub/x86_64-efi/part_bsd.mod' not found.\n",
+                b"error: prohibited by secure boot policy.\n",
+                b"error: file `/boot/grub/x86_64-efi/part_bsd.mod' prohibited by secure boot policy.\n",
+            ):
+                with self.subTest(name=name, error_line=error_line):
+                    log.write_bytes(error_line + original)
+                    self.assertFalse(self.result()[1])
+                    log.write_bytes(original)
+        negative = self.path("secure-boot/secureboot-fixture/negative/serial.log", channel="preview")
+        original = negative.read_bytes()
+        negative.write_bytes(original + b"error: prohibited by secure boot policy.\n")
+        self.assertTrue(self.result()[1])
+        negative.write_bytes(original)
 
     def test_xhci_lifecycle_requires_the_alpine_login_on_both_firmwares(self):
         lifecycle = self.path("lifecycle.json")
