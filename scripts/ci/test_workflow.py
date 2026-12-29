@@ -161,6 +161,17 @@ class WorkflowTest(unittest.TestCase):
             scheduled = relative in guest or (path.parent == appium / "tests" and f"-p {path.name} " in harness)
             self.assertTrue(scheduled, f"Schedule {relative} in validation-tools or run-bliss.sh")
 
+    def test_only_one_clean_guest_can_replace_a_confirmed_graphics_crash(self):
+        for channel in PROFILES:
+            steps = JOBS[f"qemu-{channel}"]["steps"]
+            initial, replacement = [s for s in steps if "run-bliss.sh" in s.get("run", "")]
+            self.assertEqual(initial["id"], "guest")
+            self.assertIn('-m vendroid.guest_crash vm-outputs || exit "$status"', initial["run"])
+            self.assertEqual(replacement["name"], benchmark.REPLACEMENT)
+            self.assertEqual(replacement["if"], "steps.guest.outputs.replace == 'true'")
+            self.assertEqual(replacement["run"], "bash appium-tests/scripts/run-bliss.sh --fresh")
+            self.assertIn("vm-outputs/guest-crash/", steps[-1]["with"]["path"])
+
     def test_background_installations_are_joined_before_use(self):
         for job in JOBS.values():
             pending = set()

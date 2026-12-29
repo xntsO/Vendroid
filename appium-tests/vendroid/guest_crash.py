@@ -1,0 +1,106 @@
+"""Recognize the Bliss graphics crash seen during the large-drive rescan in run 52623007692."""
+
+import json
+from pathlib import Path
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+from vendroid.validation_profiles import LARGE_DRIVE_BYTES
+
+
+RESCAN = f"test_large_sparse_drive_policy[{LARGE_DRIVE_BYTES}]"
+DISCONNECT = ("WebDriverException: Message: Could not proxy command to the remote server. "
+              "Original error: socket hang up")
+
+
+def note_disconnect(logs: Path, case: str):
+    """Bound the log at the failed call, before screenshots, teardown and later cases."""
+    if case == RESCAN:
+        size = (logs / f"{case}.log").stat().st_size
+        (logs / "disconnect.txt").write_text(f"{case}\n{size}\n", encoding="utf-8")
+
+
+def _transport_error(message: str, same_test: bool) -> bool:
+    if same_test and message.startswith('failed on teardown with "TimeoutError: Android did not announce '
+                                        'the new QEMU USB drive in '):
+        return True
+    if not re.match(r'failed on (setup|teardown) with "selenium.common.exceptions.WebDriverException: '
+                    r'Message: Error executing adbExec\.', message):
+        return False
+    return "adb: device offline" in message or (
+        "settings delete global hidden_api_policy" in message and "timed out after" in message
+    )
+
+
+def verify_guest_crash(root: Path):
+    """Require the original evidence again at the gate. An ADB timeout alone never qualifies."""
+    logs = root / "logcat"
+    case, offset = (logs / "disconnect.txt").read_text(encoding="utf-8").splitlines()
+    if case != RESCAN:
+        raise ValueError("Unexpected test for a Bliss rescan failure")
+    suite, = ET.parse(root / "junit.xml").getroot().findall("testsuite")
+    failures = suite.findall(".//failure")
+    errors = suite.findall(".//error")
+    if (len(failures) != 1 or suite.get("failures") != "1" or suite.get("skipped") != "0"
+            or suite.get("errors") != str(len(errors)) or suite.findall(".//skipped")
+            or not any("adb: device offline" in e.get("message", "") for e in errors)):
+        raise ValueError("Expected one lost connection followed by an offline guest")
+    message = failures[0].get("message", "")
+    if not message.startswith(DISCONNECT) or "restart_and_scan(driver)" not in message:
+        raise ValueError("Failure did not occur during the post-write rescan")
+    seen = False
+    for test in suite.findall("testcase"):
+        same = test.get("name") == case
+        if test.find("failure") is not None:
+            seen = same
+        for error in test.findall("error"):
+            if not seen or not _transport_error(error.get("message", ""), same):
+                raise ValueError("Unexpected test or cleanup failure")
+    if not seen:
+        raise ValueError("Disconnect and failure are from different tests")
+
+    raw = (logs / f"{case}.log").read_bytes()
+    if not 0 < int(offset) <= len(raw):
+        raise ValueError("Invalid guest log boundary")
+    before = raw[:int(offset)].decode("utf-8", errors="replace")
+    trace = [r"F libc\s*: Fatal signal 11 \(SIGSEGV\).* \(ImageManager\), pid \d+ \(surfaceflinger\)",
+             r"F DEBUG\s*: Cmdline: /system/bin/surfaceflinger$",
+             r"F DEBUG\s*:\s+#00 pc \w+ +/system/vendor/lib64/dri/libgallium_dri\.so",
+             r"F DEBUG\s*:\s+#\d+ pc \w+ +/system/vendor/lib64/egl/libEGL_mesa\.so",
+             r"F DEBUG\s*:.* /system/bin/surfaceflinger \(android::renderengine::gl::GLImage::setNativeWindowBuffer",
+             r"ComposerService remote \(surfaceflinger\) died"]
+    if not all(re.search(pattern, before, re.MULTILINE) for pattern in trace):
+        raise ValueError("Missing Bliss SurfaceFlinger/Mesa crash before the disconnect")
+    for path in logs.glob("test_*.log"):
+        if ".app." in path.name:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if (re.search(r"(?:ANR in |AndroidRuntime: Process: |Cmdline: |>>> )io\.github\.xntso\.vendroid", text)
+                or text.count("Fatal signal ") != int(path.name == f"{case}.log")):
+            raise ValueError("Another crash or app failure was recorded")
+    evidence = root / "validation"
+    lifecycle = json.loads((evidence / "lifecycle.json").read_bytes())
+    if (lifecycle.get("passed") is not True or not lifecycle.get("checkpoints")
+            or any(item.get("passed") is not True for item in lifecycle["checkpoints"])):
+        raise ValueError("Incomplete lifecycle or firmware checks")
+    for path in evidence.rglob("*.json"):
+        data = json.loads(path.read_bytes())
+        if isinstance(data, dict) and data.get("passed", True) is not True:
+            raise ValueError("Failed firmware or storage evidence")
+
+
+def archive_guest(root: Path):
+    verify_guest_crash(root)
+    # Retain the failed attempt without allowing any of its results into the new one.
+    archive = root / "guest-crash"
+    archive.mkdir()
+    for item in list(root.iterdir()):
+        if item.name not in {archive.name, "cpu.txt", "run-id.txt", "bliss-preparation.log"}:
+            item.rename(archive / item.name)
+    (root / "guest-replacement.txt").write_text(f"{archive.name}\n", encoding="utf-8")
+    print("::warning::Bliss SurfaceFlinger crashed in Mesa. Replacing the guest and its disks once.")
+
+
+if __name__ == "__main__":
+    archive_guest(Path(sys.argv[1]))

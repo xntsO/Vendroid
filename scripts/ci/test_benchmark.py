@@ -112,10 +112,25 @@ class BenchmarkTest(RunFixture):
             {"head_branch": "v1.2.3"}, {"run_attempt": 3}, {"event": "workflow_dispatch"},
             {"conclusion": "failure"}, {"conclusion": "cancelled"}, {},
         )]
-        with patch.object(benchmark, "api", return_value={"workflow_runs": runs}):
-            self.assertEqual([good], benchmark.recent(1))
+        with patch.object(benchmark, "api", return_value={"workflow_runs": runs}), \
+                patch.object(benchmark, "job_list", return_value=self.jobs) as jobs:
+            self.assertEqual([benchmark.measure(good, self.jobs)], benchmark.recent(1))
+            jobs.assert_called_once_with(good)
             with self.assertRaises(ValueError):
                 benchmark.recent(2)
+
+    def test_recovered_guests_are_skipped_without_shortening_the_sample(self):
+        vm = next(j for j in self.jobs if j["name"] in benchmark.VM_JOBS)
+        vm["steps"] = [job(benchmark.REPLACEMENT, 55, 56, "skipped")]
+        clean = benchmark.measure(self.run_info, self.jobs)
+        recovered = [{**j, "steps": [job(benchmark.REPLACEMENT, 55, 56)]} if j is vm else j
+                     for j in self.jobs]
+        with self.assertRaises(benchmark.ReplacedGuest):
+            benchmark.measure(self.run_info, recovered, live=True)
+        runs = [dict(self.run_info, id=21), self.run_info]
+        with patch.object(benchmark, "api", return_value={"workflow_runs": runs}), \
+                patch.object(benchmark, "job_list", side_effect=[recovered, self.jobs]):
+            self.assertEqual([clean], benchmark.recent(1))
 
     def test_job_pagination_and_nearest_rank_tail(self):
         pages = [{"total_count": 2, "jobs": [i]} for i in (4, 6)]

@@ -4,9 +4,19 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 : "${VM_DIR:?Missing prepared Bliss image directory}"
 output="$PWD/../vm-outputs"
+stick="$VM_DIR/usb-storage.qcow2"
+fresh=""
+if [[ ${1:-} == --fresh ]]; then
+    # The first launcher has reaped QEMU. Its RAM and all managed test disks
+    # are gone. Never reattach its writable stick or reuse its monitor sockets.
+    fresh="$(mktemp -d /tmp/vendroid-guest.XXXXXXXX)"
+    export QEMU_QMP_PATH="$fresh/qmp.sock" QEMU_MONITOR_PATH="$fresh/monitor.sock"
+    stick="$fresh/usb-storage.qcow2"
+    qemu-img create -f qcow2 "$stick" 2G
+fi
 qmp="${QEMU_QMP_PATH:-/tmp/qmp.sock}"
 monitor="${QEMU_MONITOR_PATH:-/tmp/qemu-monitor.sock}"
-mkdir -p "$output/logcat"
+mkdir -p "$output/logcat" "$output/validation"
 
 # Keep the guest and its cleanup in this shell. Never install an X11 desktop or
 # launch an external screen recorder. Preview uses Appium's own MJPEG stream.
@@ -20,7 +30,7 @@ qemu-system-x86_64 \
     -drive "index=0,if=virtio,id=system,file=$VM_DIR/system.efs,format=raw,readonly=on" \
     -usb -device usb-tablet,bus=usb-bus.0 \
     -device nec-usb-xhci,id=xhci -device ich9-usb-uhci1,id=uhci \
-    -drive "if=none,id=usbstick,file=$VM_DIR/usb-storage.qcow2,format=qcow2" \
+    -drive "if=none,id=usbstick,file=$stick,format=qcow2" \
     -device usb-storage,id=usbstick,bus=xhci.0,drive=usbstick,removable=on \
     -qmp "unix:$qmp,server=on,wait=off" \
     -monitor "unix:$monitor,server=on,wait=off" > "$output/qemu.log" 2>&1 &
@@ -47,6 +57,10 @@ stop_guest() {
         fi
     fi
     wait "$guest_pid" 2>/dev/null || true
+    if [[ -n "$fresh" ]]; then
+        rm -f -- "$stick" "$qmp" "$monitor"
+        rmdir "$fresh" || true
+    fi
     tail -n 30 "$output/qemu.log" 2>/dev/null || true
 }
 trap stop_guest EXIT

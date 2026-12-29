@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
+from vendroid.guest_crash import verify_guest_crash
 from vendroid.validation_profiles import LARGE_DRIVE_BYTES, ValidationProfile
 
 
@@ -301,6 +302,15 @@ def check_vm_evidence(
         raise ValueError(f"Invalid base_version: {base_version!r}")
     expected_junit_policy(controller)
     root = Path(directory)
+    previous = root / "guest-crash"
+    if (root / "guest-replacement.txt").is_file() != previous.is_dir():
+        raise ValueError("Missing replacement marker or original guest diagnostics")
+    if previous.exists():
+        if profile.channel != "preview" or controller != "xhci":
+            raise ValueError("Unexpected replacement outside Preview xHCI")
+        check_commit_file(previous / "commit.txt", commit)
+        check_apk_sha256_file(previous / "apk.sha256", apk_sha256)
+        verify_guest_crash(previous)
     check_commit_file(root / "commit.txt", commit)
     check_apk_sha256_file(root / "apk.sha256", apk_sha256)
     check_package_dump(

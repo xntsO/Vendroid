@@ -187,6 +187,31 @@ class VmEvidenceGateTest(unittest.TestCase):
         timings = self.check(directory, "preview", "xhci")
         self.assertEqual(42.5, timings["test_fat32_format_and_boot"])
 
+    def test_replacement_requires_verified_original_crash_and_fresh_complete_results(self):
+        from scripts.test_guest_crash import lost_guest
+
+        directory = self.make_dir()
+        previous = directory / "guest-crash"
+        (directory / "guest-replacement.txt").write_text("guest-crash\n")
+        with self.assertRaises(ValueError):
+            self.check(directory)
+        previous.mkdir()
+        for filename in ("commit.txt", "apk.sha256"):
+            (previous / filename).write_bytes((directory / filename).read_bytes())
+        lost_guest(previous)
+        self.assertEqual(self.check(directory), _default_cases("xhci")[0])
+        (previous / "commit.txt").write_text("0" * 40)
+        with self.assertRaises(ValueError):
+            self.check(directory)
+        (previous / "commit.txt").write_text(COMMIT)
+        (previous / "logcat/disconnect.txt").write_text("unknown")
+        with self.assertRaises(ValueError):
+            self.check(directory)
+        lost_guest(previous)
+        (directory / "junit.xml").unlink()
+        with self.assertRaises(OSError):
+            self.check(directory)
+
     def test_accepts_ui_tests_skipped_or_omitted_on_xhci(self):
         passed, _ = _default_cases("xhci")
         skipped = {name: "UI runs on UHCI" for name in sorted(UI_TESTS)}

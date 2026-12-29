@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -190,6 +191,14 @@ class ValidationSummaryTest(unittest.TestCase):
                       "Pass: only Slot 3 changed | Pass: exFAT and unallocated | Pass: MOK + SB off/repair |\n", text)
         self.assertIn("| gpt-candidate | GPT | uhci | Pass | Not scheduled | Not scheduled | "
                       "Not scheduled | Not scheduled |\n", text)
+
+    def test_a_fresh_guest_cannot_mask_missing_firmware_evidence_on_the_original(self):
+        evidence = self.path("lifecycle.json", channel="preview").parent
+        original = evidence.parent / "guest-crash/validation"
+        shutil.copytree(evidence, original)
+        self.assertTrue(self.result()[1])
+        (original / "boot-install/firmware-fixture/uefi/serial.log").unlink()
+        self.assertFalse(self.result()[1])
 
     def test_complete_storage_reports_alone_are_insufficient_for_ci(self):
         text, passed = summary.summarize_ci(self.root, commit=COMMIT, base_version=VERSION,

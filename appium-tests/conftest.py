@@ -4,6 +4,7 @@ import traceback as _tb
 from pathlib import Path
 
 from vendroid.config import Config
+from vendroid.guest_crash import note_disconnect
 from vendroid.utils import capture_failure_screen
 
 pytest_plugins = ("vendroid.fixtures",)
@@ -59,6 +60,11 @@ def pytest_runtest_makereport(item, call):
     report = yield
 
     if report.when == "call" and report.failed and call.excinfo is not None:
+        if Config.LOGCAT_DIR and call.excinfo.typename == "WebDriverException":
+            try:
+                note_disconnect(Path(Config.LOGCAT_DIR), item.name)
+            except OSError as error:
+                print(f"Could not record the failed call's log position: {error}")
         evidence_dir = os.environ.get("VENDROID_EVIDENCE_DIR")
         driver = item.funcargs.get("driver")
         if evidence_dir and driver is not None:
