@@ -1,10 +1,7 @@
 import appium.webdriver
 
-from vendroid.fixtures import appium_service, driver
-from vendroid.utils import used, wait_for_element
+from vendroid.utils import wait_for_element
 from vendroid.validation_profiles import configured_profile
-
-used(appium_service)
 
 
 def _open_language_picker(driver: appium.webdriver.Remote):

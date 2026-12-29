@@ -11,13 +11,10 @@ import traceback
 import pytest
 
 from vendroid import actions, package_name
-from vendroid.fixtures import appium_service, driver
 from vendroid.utils import (
-    get_wait, hide_touch_indicators, restore_touch_indicators, run_adb_command, used, wait_for_element,
+    get_wait, hide_touch_indicators, restore_touch_indicators, run_adb_command, wait_for_element,
 )
 from vendroid.validation_profiles import configured_profile
-
-used(appium_service)
 
 
 def shell_output(driver, command, *arguments):

@@ -18,6 +18,8 @@ GitHub Actions is the authoritative test environment.
 5. Boot verified copies of the detached disk through BIOS and UEFI while Android continues. On xHCI, independent storage tests can overlap these boots. Pytest collects every result by module teardown before marking the lifecycle report as passed.
 6. Check the six evidence sets against the Android reports. Retain diagnostics for 30 days.
 
+Within a VM, each pytest invocation shares one UiAutomator2 connection. Each case clears app data, launches the activity and writes its own logcat. A failed reset stops the case. The separate store screenshot invocation starts a new connection.
+
 See [the validation guide](../docs/validation.md) for automated layout, preservation, update, reconnect, repair, large-capacity and firmware boot coverage, the PowerShell command that starts it remotely, and the minimal one-USB physical check.
 
 ## Requirements for another environment

@@ -17,7 +17,7 @@ from typing import Generator
 adb = f"{Config.ANDROID_HOME}/platform-tools/adb"
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def appium_service():
     if not os.path.exists(Config.ANDROID_HOME):
         raise RuntimeError(f"ANDROID_HOME environment variable is not set or points to an invalid directory")
@@ -42,9 +42,9 @@ def appium_service():
     service.stop()
 
 
-@pytest.fixture(scope="function")
-def driver(appium_service, request) -> Generator[appium.webdriver.Remote, None, None]:
-    print(f"\n[DEBUG] Starting driver fixture for {request.node.name}")
+@pytest.fixture(scope="session" if os.getenv("VENDROID_TEST_USB_BUS") else "function")
+def android_session(appium_service) -> Generator[appium.webdriver.Remote, None, None]:
+    """Keep the UiAutomator2 connection warm within one VM invocation."""
     options = UiAutomator2Options()
     options.app_package = package_name
     options.app_activity = activity_name
@@ -62,6 +62,16 @@ def driver(appium_service, request) -> Generator[appium.webdriver.Remote, None, 
     except Exception:
         print("[DEBUG] Connected (failed to retrieve version info).")
 
+    try:
+        yield _driver
+    finally:
+        _driver.quit()
+
+
+@pytest.fixture
+def driver(android_session, request) -> Generator[appium.webdriver.Remote, None, None]:
+    """Start each case with separate logs and clean app data, even on a reused connection."""
+    _driver = android_session
     logcat = None
     logcat_file = None
     try:
@@ -78,12 +88,7 @@ def driver(appium_service, request) -> Generator[appium.webdriver.Remote, None, 
 
         if not Config.DISABLE_SETUP:
             print("[DEBUG] Performing setup (clearApp, startActivity)...")
-            # noinspection PyBroadException
-            try:
-                execute_script(_driver, "mobile: clearApp", {"appId": package_name})
-            except Exception:
-                traceback.print_exc()
-
+            execute_script(_driver, "mobile: clearApp", {"appId": package_name})
             execute_script(
                 _driver,
                 "mobile: startActivity",
@@ -132,8 +137,6 @@ def driver(appium_service, request) -> Generator[appium.webdriver.Remote, None, 
                     )
                 except Exception:
                     traceback.print_exc()
-
-        _driver.quit()
 
 
 @pytest.fixture(scope="session")

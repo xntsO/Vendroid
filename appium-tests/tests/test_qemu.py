@@ -14,7 +14,6 @@ from vendroid import actions as app
 from vendroid import package_name
 from vendroid.boot_queue import BootQueue, run_lifecycle
 from vendroid.config import Config
-from vendroid.fixtures import appium_service, driver, qemu
 from vendroid.disk_validation import (
     inspect_image, mounted_data_partition, create_preservation_files,
     verify_preservation_files, damage_gpt_header, seed_payload,
@@ -29,10 +28,8 @@ from vendroid.validation_profiles import (
 )
 from vendroid.utils import (
     capture_failure_screen, get_wait, guest_usb_attachment, hide_touch_indicators, restore_touch_indicators,
-    used, wait_for_element,
+    wait_for_element,
 )
-
-used(appium_service)
 
 # Built by scripts/make-relabelled-payload.sh from the verified official bundled release.
 NEWER_FIXTURE_VERSION = "1.1.99"
@@ -115,7 +112,7 @@ class ValidationDrive:
 
 @pytest.fixture
 def guest_log(driver, request):
-    used(driver)  # Start capture before replacing the original stick, keep it live through teardown.
+    # Depend on driver so capture covers removal and restoration of the original stick.
     return Path(Config.LOGCAT_DIR) / f"{request.node.name}.log" if Config.LOGCAT_DIR else None
 
 

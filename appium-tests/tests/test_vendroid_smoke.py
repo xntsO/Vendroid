@@ -3,11 +3,8 @@ from pathlib import Path
 
 import appium.webdriver
 
-from vendroid.fixtures import appium_service, driver
-from vendroid.utils import used, wait_for_element
+from vendroid.utils import wait_for_element
 from vendroid.validation_profiles import configured_profile, configured_version
-
-used(appium_service)
 
 
 def test_home_identity_and_privacy_policy_action(driver: appium.webdriver.Remote):
