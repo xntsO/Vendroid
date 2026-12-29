@@ -143,12 +143,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Prepare native dependencies and signed build inputs
         run: |
+          bash scripts/ci/ventoy-payload.sh fetch .vendroid-cache
           python3 scripts/native/install_sdk.py 'ndk;28.2.13676358' 'cmake;3.22.1' 'build-tools;36.0.0'
-          python3 scripts/native/prepare.py --sdk-root "$ANDROID_HOME"
-          mkdir -p .vendroid-cache play-artifacts
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 \
-            --output ".vendroid-cache/ventoy-${VENTOY_VERSION}-linux.tar.gz" \
-            "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+          python3 scripts/native/prepare.py --sdk-root "$ANDROID_HOME" --parallel 4
+          mkdir -p play-artifacts
           umask 077
           printf '%s' "$VENDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/vendroid-release.jks"
           printf '%s' "$VENDROID_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/vendroid-keystore.pass"

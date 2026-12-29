@@ -56,7 +56,7 @@ Checksums in the lock for BusyBox 1.30.0, 1.31.0 and 1.32.0 equal the `.sha256` 
 
 Change these together, in one pull request:
 
-1. `pinnedVentoyVersion` in `app/build.gradle.kts` and `VENTOY_VERSION` in both workflows.
+1. `pinnedVentoyVersion` in `app/build.gradle.kts`, `VENTOY_VERSION` in both workflows and the official Linux archive SHA-256 in `scripts/ci/ventoy-payload.sh`.
 2. `third_party/ventoy/License/` from the new tag, and `source-lock.json`: version, tag, commit, archive size and SHA-256, and license checksums.
 3. The version, tag, and commit in `third_party/ventoy/NOTICE.txt`, the README, the store description, this page, and the release notes.
 4. If `prepare_sources.py` reports a changed or new BusyBox binary, identify its version first, then update the lock and the archive list.
