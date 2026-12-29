@@ -4,7 +4,7 @@ import tempfile
 import struct
 import hashlib
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import appium.webdriver
@@ -12,7 +12,7 @@ import pytest
 
 from vendroid import actions as app
 from vendroid import package_name
-from vendroid.boot_queue import BootQueue
+from vendroid.boot_queue import BootQueue, run_lifecycle
 from vendroid.config import Config
 from vendroid.fixtures import appium_service, driver, qemu
 from vendroid.disk_validation import (
@@ -190,14 +190,25 @@ def validation_identity(driver, profile):
             "commit": os.environ["GITHUB_SHA"]}
 
 
+@pytest.fixture(scope="module")
+def pending_firmware():
+    # Even a filtered run or early pytest exit must join workers and surface failures.
+    with ExitStack() as pending:
+        yield pending
+
+
 @pytest.mark.qemu
 def test_ventoy_lifecycle_and_firmware(
     driver: appium.webdriver.Remote,
     validation_drive,
+    pending_firmware,
 ):
     evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
-    with BootQueue(validation_drive.path, evidence) as boots:
-        _verify_lifecycle(driver, validation_drive, evidence, boots)
+    run_lifecycle(
+        validation_drive.path, evidence,
+        lambda boots: _verify_lifecycle(driver, validation_drive, evidence, boots),
+        defer_to=pending_firmware if linux_boot_required(validation_drive.bus) else None,
+    )
 
 
 def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
@@ -205,7 +216,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     style = profile.layout
     evidence.mkdir(parents=True, exist_ok=True)
     identity = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus}
-    report = {**identity, "checkpoints": []}
+    report = {**identity, "checkpoints": [], "passed": False}
     report_path = evidence / "lifecycle.json"
 
     def record(name, details=None):
@@ -365,14 +376,9 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     }, indent=2), encoding="utf-8")
     assert after_boot == before_boot, "Boot code changed while downgrade was blocked"
     verify_preserved("newer-version-blocked-and-preserved")
-    with appium_keepalive(driver):
-        completed = boots.results()
-    for name, details in completed.items():
-        record(name, details)
     if secure_boot_error is not None:
         raise secure_boot_error
-    report["passed"] = True
-    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
 
 
 @pytest.mark.qemu
@@ -640,7 +646,7 @@ def test_clear_ventoy_to_exfat_and_unallocated(driver, validation_drive):
 @pytest.mark.qemu
 @pytest.mark.skipif(os.environ.get("VENDROID_TEST_USB_BUS") != "xhci.0",
                     reason="Secure Boot toggle and disabled-state validation runs once per channel on xHCI")
-def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive):
+def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive, pending_firmware):
     drive = validation_drive
     profile = configured_profile()
     style = profile.layout
@@ -681,6 +687,9 @@ def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive)
     with mounted_data_partition(drive.path, writable=True) as root:
         prepare_boot_files(root, Path(os.environ["VENDROID_BOOT_PROBE_ISO"]))
     with appium_keepalive(driver):
+        # Let independent storage tests run during the firmware checks, but
+        # never start a second set of firmware guests on the same runner.
+        pending_firmware.close()
         report["boot"] = validate_secure_boot(
             drive.path, evidence / "secure-boot-disabled", expected_secure_boot=False)
     save()

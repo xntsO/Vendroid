@@ -15,7 +15,7 @@ GitHub Actions is the authoritative test environment.
 2. Restore or prepare a separate Bliss OS VM for each APK and controller.
 3. Start the headless guest with `scripts/run-bliss.sh`, install the APK through ADB and retain its identity and hash.
 4. Run the USB lifecycle and mirror tests on both controllers. UHCI also runs language and smoke checks. xHCI runs the full storage policy and Secure Boot cases.
-5. Boot verified copies of the detached disk through BIOS and UEFI while Android continues. Collect every result before the lifecycle test can pass.
+5. Boot verified copies of the detached disk through BIOS and UEFI while Android continues. On xHCI, independent storage tests can overlap these boots. Pytest collects every result by module teardown before marking the lifecycle report as passed.
 6. Check the six evidence sets against the Android reports. Retain diagnostics for 30 days.
 
 See [the validation guide](../docs/validation.md) for automated layout, preservation, update, reconnect, repair, large-capacity and firmware boot coverage, the PowerShell command that starts it remotely, and the minimal one-USB physical check.
