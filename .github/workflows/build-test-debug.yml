@@ -433,10 +433,16 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Fetch pinned Linux ISO for the real boot
-        if: matrix.controller == 'xhci'
+        id: linux-iso
+        background: true
         run: |
-          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$VENDROID_LINUX_BOOT_ISO" \
-            https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-standard-3.24.4-x86_64.iso
+          if [[ "$VENDROID_TEST_USB_BUS" != xhci.0 ]]; then exit 0; fi
+          url="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/${VENDROID_LINUX_BOOT_ISO##*/}"
+          options=(--fail --location --connect-timeout 15 --max-time 300 --output "$VENDROID_LINUX_BOOT_ISO")
+          # Usually 1–3 seconds. Reconnect early on a slow transfer, but let
+          # the fallback finish even when the runner has limited bandwidth.
+          curl "${options[@]}" --speed-limit 5000000 --speed-time 10 "$url" ||
+            curl "${options[@]}" --retry 3 "$url"
           echo "92e3e4e4c6b8e265a889278de2a633c0f1456ca52820952666ecb395c3d23582  $VENDROID_LINUX_BOOT_ISO" | sha256sum --check --strict
 
       - name: Set up Node.js
@@ -487,6 +493,7 @@ jobs:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
 
+      - wait: linux-iso
       - name: Run Appium and USB tests
         id: guest
         run: |
