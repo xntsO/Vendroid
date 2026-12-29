@@ -157,6 +157,28 @@ def restart_and_scan(driver, drive=None):
         restart()
     else:
         drive.attach(during_probe=restart)
+    # Disposable branch only. Exercise the real pytest failure hooks after an actual install and reattach.
+    if (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and os.environ.get("GITHUB_REF_NAME") == "ci/bliss-recovery-proof-1e5a3b6"
+            and os.environ.get("VENDROID_TEST_CHANNEL") == "preview"
+            and os.environ.get("VENDROID_TEST_USB_BUS") == "xhci.0"
+            and not Config.QEMU_QMP_PATH.startswith("/tmp/vendroid-guest.")
+            and drive is not None and drive.path.stat().st_size == LARGE_DRIVE_BYTES):
+        import runpy
+        from selenium.common.exceptions import WebDriverException
+        print("::notice::Isolated recovery drill. Injecting a simulated socket loss, Mesa trace and offline ADB replies.")
+        fixture = runpy.run_path("scripts/test_guest_crash.py")
+        logs = Path(Config.LOGCAT_DIR)
+        path = logs / (fixture["CASE"] + ".log")
+        original = path.rename(logs / "drill-real-guest.log")
+        path.write_bytes(original.read_bytes() + b"\n" + fixture["TRACE"].encode())
+        (logs / "drill.txt").write_text("Simulated transport loss. The first installation and both guests use live QEMU.")
+
+        def offline(*args, **kwargs):
+            raise WebDriverException("Error executing adbExec. Original error: adb: device offline")
+
+        driver.execute_script = offline
+        raise WebDriverException("Could not proxy command to the remote server. Original error: socket hang up")
     # A cold-start accessibility query can consume the helper's default 3 s timeout.
     wait_for_element(driver, '//*[@resource-id="installVentoyCTA"]', timeout=15).click()
     app.select_first_usb_device_if_multiple(driver)
