@@ -3,11 +3,21 @@ param(
     [string]$Ref = 'main',
     [switch]$Wait,
     [string]$RunId,
-    [switch]$SignedCandidate
+    [switch]$SignedCandidate,
+    [switch]$Fresh
 )
 
 $ErrorActionPreference = 'Stop'
 $repository = 'xntsO/Vendroid'
+$workflow = 'build-test-debug.yml'
+$gate = 'Validate collected evidence'
+$signingJobs = 'Signed Vendroid APK', 'Encrypt existing signing key for Google Play'
+# What a complete ordinary run keeps. Update this with the workflow's upload steps.
+$requiredArtifacts = @('android-verification-reports', 'vendroid-third-party-source')
+foreach ($channel in 'stable', 'preview', 'gpt-candidate') {
+    $requiredArtifacts += "qemu-diagnostics-$channel-uhci", "qemu-diagnostics-$channel-xhci",
+        "vendroid-e2e-$channel-apk", "android-apk-verification-reports-$channel"
+}
 
 function Invoke-GitHub {
     param([string[]]$Arguments)
@@ -18,35 +28,124 @@ function Invoke-GitHub {
     return $output
 }
 
+function Get-Api {
+    param([string]$Path)
+    Invoke-GitHub @('api', "repos/$repository/$Path") | ConvertFrom-Json
+}
+
+function Test-OrdinaryRun {
+    param($Run)
+    $Run.display_title -cmatch '^Build and test \S+$'
+}
+
+# The newest run for this branch and commit decides, so an older pass never hides a later failure.
+# PR runs test a merge commit instead. Signed and key-export runs are never reused, but a failed one counts.
+function Find-Run {
+    param([string]$Sha)
+    $branch = [Uri]::EscapeDataString($Ref)
+    $runs = (Get-Api "actions/workflows/$workflow/runs?branch=$branch&head_sha=$Sha&per_page=100").workflow_runs |
+        Where-Object { $_.event -in 'push', 'workflow_dispatch' -and $_.head_branch -ceq $Ref -and $_.head_sha -ceq $Sha } |
+        Sort-Object run_started_at, run_number -Descending  # A rerun changes its start time, not its creation time.
+    foreach ($candidate in $runs) {
+        $failed = $candidate.status -eq 'completed' -and $candidate.conclusion -ne 'success'
+        if ($failed -or (Test-OrdinaryRun $candidate)) { return $candidate }
+    }
+}
+
+# Returns why a run cannot replace a new one, or nothing when it can.
+function Get-RunProblem {
+    param($Run, [switch]$AllowUnfinished)
+    if (-not (Test-OrdinaryRun $Run)) { return 'it was not an ordinary validation run' }
+    if ($Run.run_attempt -ne 1) { return 'it was rerun and may mix evidence from different attempts' }
+    if ($Run.status -ne 'completed') {
+        if ($AllowUnfinished) { return }
+        return 'it has not finished'
+    }
+    if ($Run.conclusion -ne 'success') { return "it ended as '$($Run.conclusion)'" }
+    $jobs = (Get-Api "actions/runs/$($Run.id)/attempts/1/jobs?per_page=100").jobs
+    if ($jobs | Where-Object { $_.name -cin $signingJobs -and $_.conclusion -ne 'skipped' }) { return 'it ran a signing job' }
+    if (-not ($jobs | Where-Object { $_.name -ceq $gate -and $_.conclusion -eq 'success' })) { return "'$gate' did not pass" }
+    $available = (Get-Api "actions/runs/$($Run.id)/artifacts?per_page=100").artifacts |
+        Where-Object { -not $_.expired } | ForEach-Object { $_.name }
+    $missing = $requiredArtifacts | Where-Object { $_ -cnotin $available }
+    if ($missing) { return "its evidence is missing or expired: $($missing -join ', ')" }
+}
+
 Get-Command gh -ErrorAction Stop | Out-Null
+$sha = $null
+$reused = $false
+$followed = $false
 if ($RunId) {
     if ($RunId -notmatch '^\d+$') { throw 'RunId must be a numeric GitHub Actions run ID.' }
-    if ($SignedCandidate) { throw 'SignedCandidate applies to a new dispatch. Follow an existing signed-candidate run with -RunId and -Wait.' }
-} else {
+    if ($SignedCandidate -or $Fresh) { throw 'SignedCandidate and Fresh apply to a new dispatch. Follow an existing run with -RunId and -Wait.' }
+} elseif (-not $Fresh -and -not $SignedCandidate) {
+    try {
+        $sha = (Get-Api "git/ref/heads/$([Uri]::EscapeDataString($Ref))").object.sha
+    } catch {
+        throw "Cannot read branch '$Ref' in $repository. Push it first, or check 'gh auth status'. $_"
+    }
+    $found = Find-Run $sha
+    # The run of a push that just landed takes a few seconds to appear, and a dispatch would repeat its work.
+    for ($try = 0; -not $found -and $try -lt 3 -and $Ref -cmatch '^(main|release/[^/]+)$'; $try++) {
+        Start-Sleep -Seconds 5
+        $found = Find-Run $sha
+    }
+    if ($found) {
+        $problem = Get-RunProblem $found -AllowUnfinished
+        if ($problem) {
+            Write-Host "Not reusing run $($found.id): $problem."
+        } else {
+            $RunId = [string]$found.id
+            $followed = $found.status -ne 'completed'
+            $reused = -not $followed
+            $action = if ($followed) { 'Following unfinished' } else { 'Reusing passed' }
+            Write-Host "$action run $RunId for $Ref at $sha. Use -Fresh to force a new run."
+        }
+    }
+}
+
+if (-not $RunId) {
     $validationId = [Guid]::NewGuid().ToString('N')
-    $dispatchArguments = @('workflow', 'run', 'build-test-debug.yml', '--repo', $repository,
+    $dispatchArguments = @('workflow', 'run', $workflow, '--repo', $repository,
         '--ref', $Ref, '-f', "validation_id=$validationId")
     if ($SignedCandidate) { $dispatchArguments += @('-f', 'signed_candidate=true') }
     Invoke-GitHub $dispatchArguments | Out-Null
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         $runs = Invoke-GitHub @('run', 'list', '--repo', $repository,
-            '--workflow', 'build-test-debug.yml', '--event', 'workflow_dispatch',
-            '--branch', $Ref, '--limit', '30', '--json', 'databaseId,displayTitle') | ConvertFrom-Json
-        $match = $runs | Where-Object { $_.displayTitle -eq "Build and test $validationId" } | Select-Object -First 1
+            '--workflow', $workflow, '--event', 'workflow_dispatch',
+            '--branch', $Ref, '--limit', '30', '--json', 'databaseId,displayTitle,headSha') | ConvertFrom-Json
+        # Signed runs use another title prefix, but every title ends with the unique ID.
+        $match = $runs | Where-Object { $_.displayTitle.EndsWith(" $validationId") } | Select-Object -First 1
         if ($match) { $RunId = [string]$match.databaseId; break }
         Start-Sleep -Seconds 3
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not $RunId) {
-        throw "Dispatch accepted, but run lookup timed out. Find 'Build and test $validationId' in GitHub Actions."
+        throw "Dispatch accepted, but run lookup timed out. Find the run ending in '$validationId' in GitHub Actions."
+    }
+    Write-Host "Started run $RunId for $Ref at $($match.headSha)."
+    if ($sha -and $match.headSha -cne $sha) {
+        Write-Warning "$Ref moved from $sha during dispatch. This run tests the newer commit."
     }
 }
 
 Write-Host "Validation runs on GitHub Actions. No local build or USB write is performed."
 Write-Host "https://github.com/$repository/actions/runs/$RunId"
 Write-Host "Download evidence when the run finishes: gh run download $RunId --repo $repository --dir validation-$RunId"
-if ($Wait) {
-    & gh run watch $RunId --repo $repository --exit-status
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($Wait -and -not $reused) {
+    for ($retries = 3; ; $retries--) {
+        & gh run watch $RunId --repo $repository --exit-status
+        $watchExit = $LASTEXITCODE
+        if ($watchExit -eq 0) { break }
+        # gh can stop watching early. Resume only while GitHub confirms that the run is unfinished.
+        $status = try { (Get-Api "actions/runs/$RunId").status } catch { $null }
+        if ($retries -eq 0 -or -not $status -or $status -eq 'completed') { exit $watchExit }
+        Write-Host "gh stopped watching run $RunId while it was '$status'. Watching it again."
+        Start-Sleep -Seconds 10
+    }
+    if ($followed) {
+        $problem = Get-RunProblem (Get-Api "actions/runs/$RunId")
+        if ($problem) { throw "Run $RunId cannot be used as validation: $problem. Use -Fresh for a new run." }
+    }
 }
 Invoke-GitHub @('run', 'view', $RunId, '--repo', $repository)

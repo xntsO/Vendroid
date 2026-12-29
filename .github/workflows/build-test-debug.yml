@@ -1,5 +1,8 @@
 name: Build and test
-run-name: Build and test ${{ inputs.validation_id || github.sha }}
+run-name: >-
+  ${{ inputs.export_play_signing_key && 'Export Play key' || inputs.signed_candidate && 'Signed candidate' ||
+      inputs.signed_play_bundle && 'Signed Play bundle' || github.ref_type == 'tag' && 'Verify tag' || 'Build and test' }}
+  ${{ inputs.validation_id || github.sha }}
 
 on:
   workflow_call:
@@ -31,8 +34,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-test-${{ github.workflow }}-${{ github.ref }}-${{ inputs.export_play_signing_key && 'key-export' || 'validation' }}
-  cancel-in-progress: true
+  # Only supersede work on the same PR or branch push. Manual, signing and
+  # key-export requests must not preempt each other or a required check.
+  group: build-test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 
 env:
   BLISSOS_FILE: Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso
@@ -100,6 +105,8 @@ jobs:
             grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools xz-utils qemu-system-x86 ffmpeg
       - name: Test CI timing and verification tools
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Test validation selection and retries with a mock GitHub client
+        run: pwsh -NoProfile -File scripts/ci/test_verify.ps1
       - name: Test independent disk inspector
         working-directory: appium-tests
         run: python3 -m unittest discover -s tests -p test_disk_validation.py -v
