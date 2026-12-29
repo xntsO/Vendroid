@@ -36,6 +36,7 @@ def lost_guest(root, case=CASE):
     (evidence / "secure-boot.json").write_text('{"passed": true}')
     document = ET.Element("testsuites")
     suite = ET.SubElement(document, "testsuite", tests="4", failures="1", errors="3", skipped="0")
+
     def testcase(name):
         return ET.SubElement(suite, "testcase", name=name, classname="tests.test_qemu")
 
@@ -91,6 +92,11 @@ class GuestCrashTest(unittest.TestCase):
         self.log.write_text(TRACE.replace("pid: 837", "pid: 123"))
         with self.assertRaises(ValueError):
             verify_guest_crash(self.root)
+
+    def test_recognizes_the_rescan_that_reattaches_its_own_drive(self):
+        path = self.root / "junit.xml"
+        path.write_text(path.read_text().replace("restart_and_scan(driver)", "restart_and_scan(driver, drive)"))
+        verify_guest_crash(self.root)
 
     def test_vendroid_crash_anr_or_other_native_fault_vetoes_recovery(self):
         for other in ("E AndroidRuntime: Process: io.github.xntso.vendroid, PID: 33",

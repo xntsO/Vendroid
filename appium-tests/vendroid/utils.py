@@ -86,7 +86,7 @@ def get_adb_udid(driver: appium.webdriver.Remote) -> str:
 
 
 @contextmanager
-def guest_usb_attachment(logcat: Path | None, timeout: float = 30):
+def guest_usb_attachment(logcat: Path | None, timeout: float = 30, *, during_probe=None):
     """Wait for Bliss to publish this hotplug, even if the old address lingered after QMP detach."""
     offset = logcat.stat().st_size if logcat else 0
     yield
@@ -107,8 +107,19 @@ def guest_usb_attachment(logcat: Path | None, timeout: float = 30):
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Android did not announce the new QEMU USB drive in {logcat}")
                 time.sleep(0.25)
-    # Allow storage services to finish probing the newly announced device.
-    time.sleep(3)
+    # Keep the full probe interval before we select a drive. After a confirmed
+    # attach the app can restart during this interval without touching the USB.
+    if logcat and during_probe:
+        started = time.monotonic()
+        during_probe()
+        overlap = min(time.monotonic() - started, 3)
+        print(f"App restart overlapped {overlap:.3f}s of USB probing")
+        if overlap < 3:
+            time.sleep(3 - overlap)
+    else:
+        time.sleep(3)
+        if during_probe:
+            during_probe()
 
 
 def run_adb_command(
