@@ -15,10 +15,10 @@ SOURCE_LOCK = Path(__file__).resolve().parents[2] / "scripts/native/source-lock.
 
 def check_unit_tests(directory: Path) -> int:
     """Require every archived suite, including those with no failing test cases."""
-    reports = sorted(directory.glob("TEST-*.xml"))
+    reports = list(directory.glob("TEST-*.xml"))
     index = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     actual = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in reports]
-    if not reports or sorted(index) != actual:
+    if not reports or sorted(index) != sorted(actual):
         raise ValueError("Missing or changed Gradle test results")
     total = 0
     for path in reports:
