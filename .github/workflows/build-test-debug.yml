@@ -244,23 +244,20 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  # Keep debug/unit/lint off the path to the USB matrix. Each optimized variant
-  # gets an independent Gradle process, cache and uniquely named evidence.
-  build-apks:
-    name: Build test APK (${{ matrix.channel }})
+  # Each channel owns its APK and starts both controllers as soon as it is
+  # ready. Share the profile, steps and job names between the independent paths.
+  build-stable:
+    name: &apk-name Build test APK (${{ matrix.channel }})
     needs: android-inputs
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
-      fail-fast: false
       matrix:
-        include:
-          - {channel: stable, variant: optimized}
-          - {channel: preview, variant: preview}
-          - {channel: gpt-candidate, variant: gptCandidate}
-    env:
+        include: &stable
+          - {channel: stable, variant: optimized, partition_style: 'MBR (Recommended)', version_suffix: ''}
+    env: &apk-env
       VARIANT: ${{ matrix.variant }}
-    steps:
+    steps: &apk-steps
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-validation-build
       - name: Build test APK
@@ -290,6 +287,30 @@ jobs:
           path: app/build/reports/
           if-no-files-found: error
           retention-days: 30
+
+  build-preview:
+    name: *apk-name
+    needs: android-inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include: &preview
+          - {channel: preview, variant: preview, partition_style: 'GPT (Preview)', version_suffix: '-beta'}
+    env: *apk-env
+    steps: *apk-steps
+
+  build-gpt-candidate:
+    name: *apk-name
+    needs: android-inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include: &gpt-candidate
+          - {channel: gpt-candidate, variant: gptCandidate, partition_style: 'GPT', version_suffix: '-gpt-candidate'}
+    env: *apk-env
+    steps: *apk-steps
 
   unit-tests-and-lint:
     name: Unit tests, lint, and debug build
@@ -343,41 +364,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  qemu-tests:
-    name: Appium tests in QEMU (${{ matrix.channel }}, ${{ matrix.controller }})
-    needs: [android-inputs, build-apks, validation-tools]
+  qemu-stable:
+    name: &vm-name Appium tests in QEMU (${{ matrix.channel }}, ${{ matrix.controller }})
+    needs: [android-inputs, build-stable, validation-tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      # One wave for all six channel/controller cases.
-      max-parallel: 6
       matrix:
-        controller: [uhci, xhci]
-        channel: [stable, preview, gpt-candidate]
-        include:
-          - channel: stable
-            app_name: Vendroid
-            artifact: vendroid-e2e-stable-apk
-            package: io.github.xntso.vendroid
-            partition_style: MBR (Recommended)
-            version_suffix: ''
-          - channel: preview
-            app_name: Vendroid
-            artifact: vendroid-e2e-preview-apk
-            package: io.github.xntso.vendroid
-            partition_style: GPT (Preview)
-            version_suffix: '-beta'
-          - channel: gpt-candidate
-            app_name: Vendroid
-            artifact: vendroid-e2e-gpt-candidate-apk
-            package: io.github.xntso.vendroid
-            partition_style: GPT
-            version_suffix: '-gpt-candidate'
-    env:
+        controller: &controllers [uhci, xhci]
+        include: *stable
+    env: &vm-env
       VENDROID_TEST_CHANNEL: ${{ matrix.channel }}
-      VENDROID_APP_NAME: ${{ matrix.app_name }}
-      VENDROID_PACKAGE_NAME: ${{ matrix.package }}
+      VENDROID_APP_NAME: Vendroid
+      VENDROID_PACKAGE_NAME: io.github.xntso.vendroid
       VENDROID_PARTITION_STYLE: ${{ matrix.partition_style }}
       VENDROID_VERSION: ${{ needs.android-inputs.outputs.version }}
       VENDROID_EXPECTED_VERSION: ${{ needs.android-inputs.outputs.version }}${{ matrix.version_suffix }}
@@ -387,7 +387,7 @@ jobs:
       VENDROID_LINUX_BOOT_ISO: ${{ github.workspace }}/.vendroid-cache/alpine-standard-3.24.4-x86_64.iso
       VENDROID_PAYLOAD_FIXTURES: ${{ github.workspace }}/vm-fixtures
 
-    steps:
+    steps: &vm-steps
       - name: Checkout
         uses: actions/checkout@v5
 
@@ -408,7 +408,7 @@ jobs:
       - name: Download test APK
         uses: actions/download-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
+          name: vendroid-e2e-${{ matrix.channel }}-apk
           path: apk
 
       - name: Download shared USB fixtures
@@ -506,10 +506,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  qemu-preview:
+    name: *vm-name
+    needs: [android-inputs, build-preview, validation-tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        controller: *controllers
+        include: *preview
+    env: *vm-env
+    steps: *vm-steps
+
+  qemu-gpt-candidate:
+    name: *vm-name
+    needs: [android-inputs, build-gpt-candidate, validation-tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        controller: *controllers
+        include: *gpt-candidate
+    env: *vm-env
+    steps: *vm-steps
+
   validation-summary:
     name: Validate collected evidence
     if: ${{ always() && !inputs.export_play_signing_key }}
-    needs: [android-inputs, build-apks, unit-tests-and-lint, validation-tools, third-party-source, qemu-tests]
+    needs:
+      - android-inputs
+      - unit-tests-and-lint
+      - validation-tools
+      - third-party-source
+      - build-stable
+      - build-preview
+      - build-gpt-candidate
+      - qemu-stable
+      - qemu-preview
+      - qemu-gpt-candidate
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -565,7 +601,7 @@ jobs:
   signed-apk:
     name: Signed Vendroid APK
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.event_name == 'workflow_dispatch' && (inputs.signed_candidate || inputs.signed_play_bundle))
-    needs: [validation-summary, android-inputs, build-apks, unit-tests-and-lint]
+    needs: [validation-summary, android-inputs, build-stable, build-preview, build-gpt-candidate, unit-tests-and-lint]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

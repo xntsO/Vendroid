@@ -83,34 +83,37 @@ class WorkflowTest(unittest.TestCase):
                 self.assertNotIn("secrets.", str(job))
 
     def test_one_build_per_profile_and_two_controller_installations(self):
-        apk = JOBS["build-apks"]["strategy"]
-        vm = JOBS["qemu-tests"]["strategy"]
-        for strategy in (apk, vm):
-            self.assertEqual(strategy["fail-fast"], "false")
-        variants = {row["channel"]: row["variant"] for row in apk["matrix"]["include"]}
-        self.assertEqual(variants, VARIANTS)
-        self.assertCountEqual(variants, PROFILES)
-        self.assertCountEqual(variants, benchmark.CHANNELS)
-        self.assertCountEqual(vm["matrix"]["channel"], PROFILES)
-        self.assertCountEqual(vm["matrix"]["controller"], SUPPORTED_CONTROLLERS)
-        self.assertCountEqual([row["channel"] for row in vm["matrix"]["include"]], PROFILES)
-        for row in vm["matrix"]["include"]:
-            profile = PROFILES[row["channel"]]
-            self.assertEqual(row["package"], profile.package)
+        self.assertCountEqual(PROFILES, VARIANTS)
+        self.assertCountEqual(PROFILES, benchmark.CHANNELS)
+        for channel, profile in PROFILES.items():
+            apk = JOBS[f"build-{channel}"]
+            vm = JOBS[f"qemu-{channel}"]
+            self.assertEqual(apk["needs"], "android-inputs")
+            self.assertCountEqual(vm["needs"], ["android-inputs", f"build-{channel}", "validation-tools"])
+            self.assertEqual(vm["strategy"]["fail-fast"], "false")
+            matrix = vm["strategy"]["matrix"]
+            self.assertCountEqual(matrix["controller"], SUPPORTED_CONTROLLERS)
+            self.assertEqual(matrix["include"], apk["strategy"]["matrix"]["include"])
+            row, = matrix["include"]
+            self.assertEqual(row["channel"], channel)
+            self.assertEqual(row["variant"], VARIANTS[channel])
             self.assertEqual(row["version_suffix"], profile.version_suffix)
             self.assertEqual(row["partition_style"], profile.partition_style)
-            self.assertEqual(row["artifact"], f"vendroid-e2e-{profile.channel}-apk")
+            self.assertEqual(vm["env"]["VENDROID_PACKAGE_NAME"], profile.package)
+            self.assertEqual(vm["env"]["VENDROID_APP_NAME"], profile.app_name)
+            artifact = "vendroid-e2e-${{ matrix.channel }}-apk"
+            for job, action in ((apk, "upload-artifact"), (vm, "download-artifact")):
+                self.assertIn(artifact, [step["with"]["name"] for step in job["steps"]
+                                         if action in step.get("uses", "")])
         self.assertEqual(UI_TEST_CONTROLLERS, {"uhci"})
 
     def test_complete_gate_never_waits_for_distribution_or_allows_missing_inputs(self):
-        required = {"android-inputs", "build-apks", "unit-tests-and-lint", "validation-tools",
-                    "third-party-source", "qemu-tests"}
+        required = {"android-inputs", "unit-tests-and-lint", "validation-tools", "third-party-source"}
+        required.update(f"{role}-{channel}" for role in ("build", "qemu") for channel in PROFILES)
         gate = JOBS["validation-summary"]
         self.assertEqual(gate["name"], benchmark.GATE)
         self.assertLessEqual(required, set(gate["needs"]))
         self.assertIn("always()", gate["if"])
-        self.assertNotIn("unit-tests-and-lint", JOBS["qemu-tests"]["needs"])
-        self.assertLessEqual({"android-inputs", "build-apks", "validation-tools"}, set(JOBS["qemu-tests"]["needs"]))
         for name in required | {"validation-summary"}:
             self.assertNotIn("continue-on-error", JOBS[name])
             for step in JOBS[name]["steps"]:
@@ -121,9 +124,10 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(step["with"]["if-no-files-found"], "error")
                     # A retried producer replaces its own output, never a sibling's.
                     self.assertEqual(step["with"]["overwrite"], "true")
-                    for axis in JOBS[name].get("strategy", {}).get("matrix", {}):
-                        if axis != "include":
-                            self.assertIn(f"matrix.{axis}", step["with"]["name"])
+                    if name.startswith(("build-", "qemu-")):
+                        self.assertIn("matrix.channel", step["with"]["name"])
+                    if name.startswith("qemu-"):
+                        self.assertIn("matrix.controller", step["with"]["name"])
 
     def test_every_appium_test_module_has_an_execution_path(self):
         appium = ROOT / "appium-tests"
