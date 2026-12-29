@@ -33,7 +33,8 @@ def _transport_error(message: str, same_test: bool) -> bool:
     # Without a per-case blank-stick restore, the next setup can reach adbd
     # while Android services are dying, before the transport reports offline.
     return "pm clear io.github.xntso.vendroid" in message and any(reason in message for reason in (
-        "timed out after", "error: closed", "device not found", "Can't find service: package",
+        "timed out after", "error: closed", "device not found", "device 'localhost:5556' not found",
+        "Can't find service: package",
     ))
 
 
