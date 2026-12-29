@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -138,6 +139,50 @@ class LinuxBootArgumentsTest(unittest.TestCase):
             with self.subTest(modes=modes):
                 with self.assertRaises(ValueError):
                     firmware.verify_linux_boot("/nonexistent.img", "/nonexistent", modes)
+
+
+@unittest.skipUnless(os.name == "posix" and Path("/proc").is_dir(), "Firmware checks require Linux")
+class ParallelBootTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.disk = self.root / "disk.img"
+        self.disk.write_bytes(b"\0" * 446 + b"\1" + b"\0" * 63 + b"\x55\xaa")
+
+    def test_both_modes_run_together_with_private_directories_and_both_must_pass(self):
+        for verify, kvm in ((firmware.verify_firmware_boot, False), (firmware.verify_linux_boot, True)):
+            with self.subTest(verify=verify.__name__):
+                barrier = threading.Barrier(2, timeout=5)
+
+                def boot(image, directory, mode, qemu, **kwargs):
+                    self.assertEqual(self.disk, image)
+                    self.assertEqual(directory.name, mode)
+                    directory.mkdir()
+                    self.assertEqual(kwargs["accelerator"], "kvm" if kvm else "tcg")
+                    if verify == firmware.verify_linux_boot:
+                        self.assertIs(kwargs["state"], firmware.linux_boot_state)
+                        self.assertEqual(kwargs["usb_controller"], "xhci")
+                        self.assertEqual(kwargs["timeout"], firmware.LINUX_BOOT_TIMEOUT_SECONDS)
+                    barrier.wait()  # Sequential execution would time out.
+                    return {"passed": mode == "uefi"}
+
+                with (mock.patch.object(firmware.shutil, "which", return_value="qemu"),
+                      mock.patch.object(firmware.os, "access", return_value=kvm),
+                      mock.patch.object(firmware, "_boot_mode", boot),
+                      self.assertRaises(firmware.FirmwareBootError) as failure):
+                    verify(self.disk, self.root)
+                report = failure.exception.report
+                self.assertEqual({"bios": {"passed": False}, "uefi": {"passed": True}}, report["modes"])
+                self.assertFalse(report["passed"])
+                self.assertEqual(report, json.loads(Path(report["report_path"]).read_text()))
+
+    def test_rejects_attached_disk_before_starting_either_mode(self):
+        with (mock.patch.object(firmware, "_check_detached_disk", side_effect=ValueError("attached")),
+              mock.patch.object(firmware, "_boot_mode") as boot,
+              self.assertRaisesRegex(ValueError, "attached")):
+            firmware.verify_firmware_boot(self.disk, self.root)
+        boot.assert_not_called()
 
 
 class QemuCommandTest(unittest.TestCase):
@@ -291,7 +336,7 @@ class ValidateSecureBootTest(unittest.TestCase):
                    mock.patch.object(firmware, "_check_detached_disk", lambda image: None),
                    mock.patch.object(firmware.shutil, "which", lambda name: f"/usr/bin/{name}"),
                    mock.patch.object(firmware, "virt_fw_vars_tool", lambda: "/usr/bin/virt-fw-vars"),
-                   mock.patch.object(firmware, "linux_boot_accelerator", lambda: "kvm"),
+                   mock.patch.object(firmware, "boot_accelerator", lambda: "kvm"),
                    mock.patch.object(firmware, "inspect_vtoyefi_secure_boot", self.inspect),
                    mock.patch.object(firmware, "extract_vtoyefi_mok_certificate", self.extract),
                    mock.patch.object(firmware, "prepare_secure_boot_vars", self.prepare),
