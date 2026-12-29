@@ -25,6 +25,7 @@ VM_JOBS = {f"{VM_PREFIX}{channel}, {bus})" for channel in CHANNELS for bus in ("
 OTHER_REQUIRED = {"Unit tests, lint, and debug build", FIXTURES, "Verify third-party source for releases"}
 LIFECYCLE = "test_ventoy_lifecycle_and_firmware"
 LINUX_BOOT = "linux-boot-after-install"
+WRITES = ("install", "healthy-repair", "primary-gpt-repair", "backup-gpt-repair", "update")
 # GitHub drops fractions of a second from step times, so real reports can appear to end just after their step.
 CLOCK_SLACK = timedelta(seconds=2)
 BASELINE = Path(__file__).with_name("baseline.json")
@@ -151,10 +152,19 @@ def read_row(directory, bus, job):
     if (directory / "cpu.txt").exists():
         model, count = (directory / "cpu.txt").read_text(encoding="utf-8").splitlines()
         cpu = f"{model.partition(':')[2].strip()}, {int(count)} CPUs"
-    return {"job": job["name"], "cpu": cpu, "pytest": round(total, 1), "lifecycle": round(lifecycle[0], 1),
-            "grub": round(sum(pairs.values()), 1), "grub_pairs": len(pairs),
-            "alpine": alpine if alpine is None else round(alpine, 1),
-            "firmware_wait": report.get("firmware_wait_seconds")}
+    row = {"job": job["name"], "cpu": cpu, "pytest": round(total, 1), "lifecycle": round(lifecycle[0], 1),
+           "grub": round(sum(pairs.values()), 1), "grub_pairs": len(pairs),
+           "alpine": alpine if alpine is None else round(alpine, 1),
+           "firmware_wait": report.get("firmware_wait_seconds")}
+    if "write_seconds" in report:  # Older archives predate per-operation timing.
+        writes = report["write_seconds"]
+        expected = {name.removeprefix("boot-after-") for name in pairs}
+        if (not isinstance(writes, dict) or writes.keys() != expected
+                or any(type(t) not in (float, int) or not math.isfinite(t) or t < 0 for t in writes.values())
+                or sum(writes.values()) > lifecycle[0] + 0.01):
+            raise ValueError(f"{directory.name} has inconsistent write timings")
+        row["write_seconds"] = writes
+    return row
 
 
 def read_phases(root, run, jobs, *, tested_commit=None):
@@ -215,6 +225,16 @@ def render_phases(phases):
         wait = "—" if row["firmware_wait"] is None else elapsed(row["firmware_wait"])
         lines.append(f"| {label(row['job'])} | {label(row['cpu'] or 'Not recorded')} | {elapsed(row['pytest'])} | "
                      f"{elapsed(row['lifecycle'])} | {elapsed(row['grub'])} ({row['grub_pairs']}) | {alpine} | {wait} |")
+    if any("write_seconds" in row for row in phases["rows"]):
+        lines.extend(["", "### Lifecycle writes", "",
+                      "Measured after the confirmation tap until the success screen, including Android prompts. "
+                      "These intervals are part of the lifecycle time above. Only GPT has header repairs.", "",
+                      "| Job | Install | Healthy repair | Primary GPT repair | Backup GPT repair | Update |",
+                      "|---|---:|---:|---:|---:|---:|"])
+        for row in phases["rows"]:
+            writes = row.get("write_seconds", {})
+            values = [f"{writes[name]:.1f}s" if name in writes else "—" for name in WRITES]
+            lines.append(f"| {label(row['job'])} | " + " | ".join(values) + " |")
     return lines
 
 
