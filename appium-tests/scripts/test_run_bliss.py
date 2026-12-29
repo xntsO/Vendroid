@@ -20,12 +20,14 @@ class BlissLauncherTest(unittest.TestCase):
         (self.root / "apk").mkdir()
         (self.root / "apk/test.apk").write_bytes(b"stub")
         self.stub("git", 'echo "test revision"')
+        self.stub("qemu-img", 'echo "$*" >> "$VM_DIR/images"; touch "$4"')
         self.stub("uv", 'echo "$*" >> "$VM_DIR/calls"; exit "$TEST_EXIT"')
         self.stub("adb", """if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
 if [[ "$*" == *"dumpsys package"* ]]; then echo "versionName=1"; fi
 exit 0""")
         self.stub("sleep", "/bin/sleep 0.05")
-        self.stub("qemu-system-x86_64", """exec python3 - <<'PY'
+        self.stub("qemu-system-x86_64", """echo "$*" >> "$VM_DIR/guests"
+exec python3 - <<'PY'
 import os, signal, socket
 from pathlib import Path
 sockets = []
@@ -42,7 +44,7 @@ PY""")
         script.write_text("#!/usr/bin/env bash\n" + body + "\n")
         script.chmod(0o755)
 
-    def launch(self, channel="preview", controller="uhci", exit_code=0, extra_env=None):
+    def launch(self, channel="preview", controller="uhci", exit_code=0, extra_env=None, fresh=False):
         env = {
             **os.environ, "PATH": f"{self.root}:{os.environ['PATH']}",
             "QEMU_QMP_PATH": str(self.root / "qmp"),
@@ -53,7 +55,10 @@ PY""")
         }
         if extra_env:
             env.update(extra_env)
-        return subprocess.run(["bash", str(self.scripts / "run-bliss.sh")], timeout=15,
+        args = ["bash", str(self.scripts / "run-bliss.sh")]
+        if fresh:
+            args.append("--fresh")
+        return subprocess.run(args, timeout=15,
                               capture_output=True, text=True, env=env)
 
     def assert_guest_stopped(self):
@@ -83,6 +88,34 @@ PY""")
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertNotIn("screenshots", (self.root / "calls").read_text())
         self.assert_guest_stopped()
+
+    def test_replacement_uses_new_disk_and_sockets_and_runs_the_whole_suite(self):
+        original = self.root / "usb-storage.qcow2"
+        original.write_bytes(b"original")
+        self.assertEqual(self.launch(controller="xhci", exit_code=1).returncode, 1)
+        self.assert_guest_stopped()
+        result = self.launch(controller="xhci", fresh=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_guest_stopped()
+        first, second = (self.root / "guests").read_text().splitlines()
+        image = Path((self.root / "images").read_text().split()[3])
+        self.assertIn(f"file={original},", first)
+        self.assertNotIn(str(original), second)
+        self.assertIn(f"file={image},", second)
+        self.assertIn(f"unix:{image.parent}/qmp.sock,", second)
+        self.assertIn(f"unix:{image.parent}/monitor.sock,", second)
+        self.assertFalse(image.parent.exists())
+        self.assertEqual(original.read_bytes(), b"original")
+        a, b, screenshots = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(a, b)
+        self.assertIn("tests/test_qemu.py", b)
+        self.assertIn("tests/test_store_screenshots.py", screenshots)
+
+    def test_replacement_failure_stops_without_a_third_guest(self):
+        self.assertEqual(self.launch(controller="xhci", fresh=True, exit_code=1).returncode, 1)
+        self.assert_guest_stopped()
+        self.assertEqual(len((self.root / "guests").read_text().splitlines()), 1)
+        self.assertNotIn("screenshots", (self.root / "calls").read_text())
 
     def test_guest_start_failure_does_not_wait_for_adb_or_run_tests(self):
         self.stub("qemu-system-x86_64", "exit 1")

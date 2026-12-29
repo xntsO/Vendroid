@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 WORKFLOW = "build-test-debug.yml"
 GATE = "Validate collected evidence"
+REPLACEMENT = "Replace crashed Bliss guest"
 VM_PREFIX = "Appium tests in QEMU ("
 LEGACY_BUILD = "Build optimized, beta, and GPT candidate APKs"
 PREPARE = "Prepare checked Android inputs"
@@ -66,6 +67,10 @@ def duration(item):
     return seconds(item["started_at"], item["completed_at"])
 
 
+class ReplacedGuest(ValueError):
+    """Recovery makes this a poor comparison with single-attempt runs."""
+
+
 def measure(run, jobs, *, live=False):
     # The gate itself is still running in CI. Stop at the last upstream completion
     # for both live and historical figures, excluding signing and post-gate work.
@@ -80,6 +85,9 @@ def measure(run, jobs, *, live=False):
                 {GATE, "Signed Vendroid APK", "Encrypt existing signing key for Google Play"}]
     if any(job["conclusion"] != "success" for job in upstream):
         raise ValueError("Validation jobs did not all succeed")
+    if any(step["name"] == REPLACEMENT and step["conclusion"] != "skipped"
+           for job in upstream for step in job["steps"]):
+        raise ReplacedGuest("A Bliss guest was replaced during validation")
     names = {job["name"] for job in upstream}
     if len(names) != len(upstream) or not (VM_JOBS | OTHER_REQUIRED) <= names:
         raise ValueError("Duplicate or incomplete validation matrix")
@@ -245,9 +253,15 @@ def recent(count):
     eligible = [run for run in runs if run["event"] in {"push", "pull_request"}
                 and run["conclusion"] == "success" and run["run_attempt"] == 1
                 and (run["event"] == "pull_request" or run["head_branch"] == "main")]
-    if len(eligible) < count:
-        raise ValueError(f"Only {len(eligible)} comparable runs in the most recent 100")
-    return eligible[:count]
+    samples = []
+    for run in eligible:
+        try:
+            samples.append(measure(run, job_list(run)))
+        except ReplacedGuest:
+            continue
+        if len(samples) == count:
+            return samples
+    raise ValueError(f"Only {len(samples)} comparable runs in the most recent 100")
 
 
 def main():
@@ -268,14 +282,18 @@ def main():
             print("Skipping benchmark for a partial rerun.")
             return
         runs = [api(f"runs/{int(os.environ['GITHUB_RUN_ID'])}")]
-    elif args.run:
-        runs = [api(f"runs/{number}") for number in dict.fromkeys(args.run)]
     else:
-        runs = recent(args.recent)
-    samples = []
+        runs = [api(f"runs/{number}") for number in dict.fromkeys(args.run or ())]
+    samples = recent(args.recent) if args.recent else []
     for run in runs:
         jobs = job_list(run)
-        samples.append(measure(run, jobs, live=args.live))
+        try:
+            samples.append(measure(run, jobs, live=args.live))
+        except ReplacedGuest as error:
+            if args.live:
+                print(f"Skipping benchmark. {error}.")
+                return
+            raise SystemExit(str(error)) from None
     rejected = None
     if args.evidence:
         try:

@@ -488,9 +488,20 @@ jobs:
           path: ${{ env.VM_DIR }}
 
       - name: Run Appium and USB tests
+        id: guest
         run: |
           sudo chown "$(id -u)" /dev/kvm
-          bash appium-tests/scripts/run-bliss.sh
+          bash appium-tests/scripts/run-bliss.sh || {
+            status=$?
+            if [[ $status != 1 || $VENDROID_TEST_CHANNEL != preview || $VENDROID_TEST_USB_BUS != xhci.0 ||
+                  ! -f vm-outputs/logcat/disconnect.txt ]]; then exit "$status"; fi
+            PYTHONPATH=appium-tests python3 -m vendroid.guest_crash vm-outputs || exit "$status"
+            echo 'replace=true' >> "$GITHUB_OUTPUT"
+          }
+
+      - name: Replace crashed Bliss guest
+        if: steps.guest.outputs.replace == 'true'
+        run: bash appium-tests/scripts/run-bliss.sh --fresh
 
       - name: Upload QEMU validation evidence
         if: always()
@@ -505,6 +516,7 @@ jobs:
             vm-outputs/*.xml
             vm-outputs/*.log
             vm-outputs/logcat/
+            vm-outputs/guest-crash/
           if-no-files-found: error
           retention-days: 30
 
@@ -591,7 +603,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/benchmark.py --live --evidence validation-evidence --output ci-timings.json
       - name: Retain job and step timings
-        if: github.workflow == 'Build and test' && github.run_attempt == 1
+        if: github.workflow == 'Build and test' && github.run_attempt == 1 && hashFiles('ci-timings.json') != ''
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:

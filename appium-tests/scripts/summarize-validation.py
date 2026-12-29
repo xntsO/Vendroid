@@ -263,6 +263,11 @@ def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[s
                 commits.add(commit)
                 report = read_report(evidence / "lifecycle.json")
                 lifecycle_ok = lifecycle_passed(report, profile, controller, commit, base_version, evidence)
+                if (directory / "guest-crash").exists():
+                    original = directory / "guest-crash/validation"
+                    lifecycle_ok = lifecycle_ok and lifecycle_passed(
+                        read_report(original / "lifecycle.json"), profile, controller, commit, base_version, original,
+                    )
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 lifecycle_ok = False
             storage_checks = (
@@ -321,6 +326,7 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
     storage, passed = summarize(root, expected_commit=commit, base_version=base_version)
     rows = [storage, "## Android and installed APKs", ""]
     failures = []
+    replacements = []
 
     def review(label, check, *args, **kwargs):
         try:
@@ -353,9 +359,14 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
                              profile, bus, commit=commit, base_version=base_version,
                              version_code=version_code, apk_sha256=digest)
             if timings:
+                if (root / f"qemu-diagnostics-{channel}-{bus}" / "guest-crash").exists():
+                    replacements.append(f"- {channel} {bus} passed on a fresh guest after a Bliss graphics crash. "
+                                        "The first guest's logs and results are in `guest-crash/`.")
                 lifecycle = timings["test_ventoy_lifecycle_and_firmware"]
                 rows.append(f"| {channel} | {bus} | {len(timings)} | {lifecycle:.1f}s | "
                             f"{sum(timings.values()) - lifecycle:.1f}s | <code>{digest[:12]}</code> |")
+    if replacements:
+        rows.extend(["", "### Replaced guests", "", *replacements])
     if failures:
         rows.extend(["", "### Missing or invalid evidence", "", *failures])
     passed = passed and not failures
