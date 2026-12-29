@@ -179,7 +179,8 @@ foreach ($name in $cases.Keys) {
 $state = @{ runs = @((New-Run @{ id = 50; run_started_at = '2026-12-29T09:00:00Z' }), (New-Run ($running + $dispatch))) }
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State $state
 Assert-Case 'follows a running match' ($result.dispatches -eq 0 -and -not $result.error -and
-    $result.output -match 'Following unfinished run 100 ' -and $result.calls -match 'run watch 100 ' -and
+    $result.output -match 'Following unfinished run 100 ' -and
+    $result.calls -match 'run watch 100 --repo xntsO/Vendroid --interval 10 --exit-status' -and
     $result.output -match "Run 100 passed '$gateJob'" -and $result.calls -notmatch 'run view') $result
 $result = Invoke-Verify -State $state
 Assert-Case 'shows the progress of an unfinished run' ($result.watches -eq 0 -and
