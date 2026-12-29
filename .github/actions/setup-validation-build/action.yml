@@ -1,0 +1,24 @@
+name: Set up an unsigned validation build
+description: Restore the build tools and verify the inputs prepared by this workflow run
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '17'
+    - uses: gradle/actions/setup-gradle@v5
+      with:
+        gradle-version: wrapper
+        add-job-summary: on-failure
+    - uses: actions/download-artifact@v5
+      with:
+        name: vendroid-android-inputs
+        path: .vendroid-cache
+    - name: Check the revision, pinned payload and rebuilt Maven files
+      shell: bash
+      working-directory: .vendroid-cache
+      run: |
+        test "$(cat commit.txt)" = "$GITHUB_SHA"
+        sha256sum --check --strict SHA256SUMS
+        printf '%s  %s\n' "$VENTOY_SHA256" "ventoy-${VENTOY_VERSION}-linux.tar.gz" | sha256sum --check --strict
