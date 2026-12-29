@@ -260,6 +260,8 @@ jobs:
     steps: &apk-steps
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-validation-build
+        with:
+          warm-branch-cache: 'true'
       - name: Build test APK
         run: ./gradlew --build-cache -Dorg.gradle.jvmargs=-Xmx4g "assembleFoss${VARIANT^}"
       - name: Verify packaged native libraries and licenses
