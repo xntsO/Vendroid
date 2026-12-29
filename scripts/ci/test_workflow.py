@@ -33,14 +33,20 @@ PLAY = workflow("publish-google-play.yml")
 class WorkflowTest(unittest.TestCase):
     def test_only_unsigned_assembly_uses_gradle_task_outputs(self):
         setup = ROOT / ".github/actions/setup-validation-build/action.yml"
-        steps = yaml.load(setup.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
+        action = yaml.load(setup.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(action["inputs"]["warm-branch-cache"]["default"], "false")
+        steps = action["runs"]["steps"]
         gradle, = [step for step in steps if step.get("uses", "").startswith("gradle/actions/setup-gradle@")]
-        self.assertEqual(gradle["with"]["cache-read-only"],
+        self.assertEqual(" ".join(gradle["with"]["cache-read-only"].split()),
                          "${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' "
-                         "|| github.ref_type != 'branch') }}")
+                         "|| github.ref_type != 'branch' || inputs.warm-branch-cache != 'true') }}")
         for name, job in {**JOBS, **PLAY["jobs"]}.items():
             commands = [step.get("run", "") for step in job.get("steps", [])]
             cached = [task for task in commands if "--build-cache" in task]
+            writers = [step for step in job.get("steps", [])
+                       if step.get("uses") == "./.github/actions/setup-validation-build"
+                       and step.get("with", {}).get("warm-branch-cache") == "true"]
+            self.assertEqual(len(writers), len(cached), name)
             if name.startswith("build-"):
                 self.assertEqual(len(cached), 1)
                 self.assertIn("assembleFoss", cached[0])

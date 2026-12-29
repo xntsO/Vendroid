@@ -1,5 +1,9 @@
 name: Set up an unsigned validation build
 description: Restore the build tools and verify the inputs prepared by this workflow run
+inputs:
+  warm-branch-cache:
+    description: Save Gradle outputs for optimized APKs on manual branch runs
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -11,9 +15,10 @@ runs:
       with:
         gradle-version: wrapper
         add-job-summary: on-failure
-        # A branch dispatch can warm its own cache for subsequent revisions.
-        # PRs and tags only read caches. Signing uses separate setup steps.
-        cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref_type != 'branch') }}
+        # Main seeds the shared cache. Keep debug and test caches off feature branches.
+        cache-read-only: >-
+          ${{ github.ref != 'refs/heads/main' &&
+          (github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || inputs.warm-branch-cache != 'true') }}
     - uses: actions/download-artifact@v7
       with:
         name: vendroid-android-inputs

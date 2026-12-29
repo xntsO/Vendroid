@@ -48,7 +48,7 @@ Elapsed time starts at the GitHub trigger. The live comparison ends when the las
 ## Automated evidence
 
 - Debug, optimized, beta (Preview) and GPT candidate APKs share one checked native rebuild and one pinned payload within the run. Three optimized builds run in parallel with the debug build, unit tests and lint. Each channel starts its two VMs when its APK and the shared fixtures are ready. Each build verifies its own packaged libraries, licenses and notices. Signing and Play distribution prepare fresh inputs and verify the same Ventoy archive checksum.
-- Gradle can reuse matching task outputs for optimized test APK assembly. Unsigned jobs on `main` and manual branch runs can populate their Gradle cache. Pull requests and tags only read it. Unit tests, lint and the virtual devices still run on each revision.
+- Gradle can reuse matching task outputs for optimized test APK assembly. Unsigned jobs on `main` seed the shared Gradle cache. On other branches, only optimized APK builds started by manual dispatch save a branch cache. Pull requests and tags only read it. Unit tests, lint and the virtual devices still run on each revision.
 - Each APK uses UHCI and xHCI for lifecycle and mirror checks. The controller-independent language and home-screen suites run once per APK on UHCI. Stable and Preview xHCI also collect optional store screenshots. The shared boot probe and pinned USB fixtures are prepared once and checked against the tested revision and hashes before use.
 - Independent disk-image verifier tests, including invalid layout/CRC rejection.
 - Fifty immediate virtual-USB reconnect cycles and five multi-slot reader attach/detach cycles check QEMU image cleanup without Android. A failed reader setup must also release its image nodes.
