@@ -92,7 +92,9 @@ jobs:
   verification:
     name: Full validation of the distribution commit
     needs: plan
-    if: needs.plan.outputs.execute == 'true'
+    # A numbered beta receives exactly one full verification on publication,
+    # even if publishing to Play is disabled. The bundle still requires execute.
+    if: needs.plan.outputs.execute == 'true' || (github.event_name == 'release' && github.event.release.prerelease)
     # The reusable workflow declares a tag-only release job with this permission.
     # Its active validation jobs retain contents:read; no signing secrets are passed.
     permissions:

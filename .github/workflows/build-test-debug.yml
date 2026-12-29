@@ -8,8 +8,10 @@ on:
   workflow_call:
   push:
     branches: [main, 'release/*']
-    tags: ['v*']
+    # The published numbered prerelease calls this workflow via Google Play.
+    tags: ['v*', '!v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+']
   pull_request:
+    types: [opened, reopened, synchronize]
     branches: [main, 'release/*']
   workflow_dispatch:
     inputs:
