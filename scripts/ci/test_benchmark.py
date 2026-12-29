@@ -26,18 +26,35 @@ class BenchmarkTest(unittest.TestCase):
             job("Unit tests, lint, and debug build", 3, 44),
             *(job(f"Appium tests in QEMU ({channel}, {bus})", 53, 93 + i)
               for i, channel in enumerate(("stable", "preview", "gpt-candidate")) for bus in ("xhci", "uhci")),
+            job(benchmark.PREPARE, 2, 5), job("Verify disk inspector and build boot probe", 4, 25),
+            job("Verify third-party source for releases", 4, 14),
             job(benchmark.GATE, 100, 110), job("Signed Vendroid APK", 112, 130),
         ]
 
     def test_elapsed_and_resources_count_parallel_jobs_differently(self):
         result = benchmark.measure(self.run_info, self.jobs)
-        self.assertEqual(3, result["queue"])
-        self.assertEqual(45, result["build"])
+        self.assertEqual(2, result["queue"])
+        self.assertEqual(48, result["build"])
         self.assertEqual(42, result["vm"])
         self.assertEqual(95, result["ready"])
-        self.assertEqual(35 + 43 + 35 + 41 + 2 * (40 + 41 + 42), result["runner"])
+        self.assertEqual(35 + 43 + 35 + 41 + 3 + 21 + 10 + 2 * (40 + 41 + 42), result["runner"])
         self.assertEqual(130, result["workflow"])
         self.assertNotIn("Signed Vendroid APK", [item["name"] for item in result["jobs"]])
+
+    def test_legacy_build_includes_its_own_native_preparation(self):
+        old = [job(benchmark.LEGACY_BUILD, 2, 50)]
+        old.extend(j for j in self.jobs[3:] if j["name"] != benchmark.PREPARE)
+        self.assertEqual(48, benchmark.measure(self.run_info, old)["build"])
+        with self.assertRaises(ValueError):
+            benchmark.measure(self.run_info, old + self.jobs[:3])
+
+    def test_missing_or_duplicate_required_job_cannot_improve_a_result(self):
+        for item in self.jobs[:-2]:
+            with self.subTest(job=item["name"]), self.assertRaises(ValueError):
+                benchmark.measure(self.run_info, [j for j in self.jobs if j is not item])
+        self.jobs[4] = self.jobs[5]
+        with self.assertRaises(ValueError):
+            benchmark.measure(self.run_info, self.jobs)
 
     def test_live_and_historical_intervals_end_at_the_same_instant(self):
         history = benchmark.measure(self.run_info, self.jobs)
