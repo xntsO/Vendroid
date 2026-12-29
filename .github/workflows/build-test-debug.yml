@@ -90,6 +90,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Install boot probe tools
+        id: boot-tools
+        background: true
+        run: |
+          sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          sudo apt-get update -o Acquire::Retries=3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools xz-utils qemu-system-x86 ffmpeg
       - name: Test CI timing and verification tools
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - name: Test independent disk inspector
@@ -101,11 +109,10 @@ jobs:
       - name: Test BIOS/UEFI and Linux boot harness
         working-directory: appium-tests
         run: python3 -m unittest discover -s tests -p test_firmware_validation.py -v
+      - uses: astral-sh/setup-uv@v5
       - name: Test confirmed USB permission readiness
         working-directory: appium-tests
-        run: |
-          python3 -m pip install 'Appium-Python-Client>=5.0.0'
-          python3 -m unittest discover -s tests -p test_usb_permission.py -v
+        run: uv run --locked --no-dev python -m unittest discover -s tests -p test_usb_permission.py -v
       - name: Test foreground-service recording evidence
         working-directory: appium-tests
         run: python3 -m unittest discover -s tests -p test_service_recording.py -v
@@ -129,26 +136,34 @@ jobs:
         run: python3 -m unittest discover -s scripts/licenses -p 'test_*.py' -v
       - name: Test store listing and removed branding
         run: python3 -m unittest discover -s scripts/store -p 'test_*.py' -v
-      - uses: astral-sh/setup-uv@v5
-      - name: Install boot probe tools
-        run: |
-          sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
-          sudo apt-get update -o Acquire::Retries=3
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools qemu-system-x86 ffmpeg
+      - wait: boot-tools
       - name: Verify Appium MJPEG recording with FFmpeg
         working-directory: appium-tests
         run: python3 -m scripts.check_mjpeg_recording
       - name: Verify repeated QMP image lifecycle
         working-directory: appium-tests
-        run: uv run python -m scripts.check_qmp_lifecycle
-      - name: Build boot probe
-        run: bash appium-tests/scripts/build-boot-probe.sh vm-outputs/boot-probe.iso
+        run: uv run --locked --no-dev python -m scripts.check_qmp_lifecycle
+      - name: Build boot probe and pinned USB fixtures once
+        run: |
+          bash appium-tests/scripts/build-boot-probe.sh vm-fixtures/boot-probe.iso
+          old=vm-fixtures/ventoy-1.1.15-linux.tar.gz
+          current="$RUNNER_TEMP/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$old" \
+            https://github.com/ventoy/Ventoy/releases/download/v1.1.15/ventoy-1.1.15-linux.tar.gz
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$current" \
+            "https://github.com/ventoy/Ventoy/releases/download/v${VENTOY_VERSION}/ventoy-${VENTOY_VERSION}-linux.tar.gz"
+          echo "dfed601b689fa4f552bc4c44dc0a45ef893226630fb11f43ca3ab618ff429279  $old" | sha256sum --check --strict
+          printf '%s  %s\n' "$VENTOY_SHA256" "$current" | sha256sum --check --strict
+          bash appium-tests/scripts/make-relabelled-payload.sh \
+            "$current" "$VENTOY_VERSION" 1.1.99 vm-fixtures/ventoy-1.1.99-linux.tar.gz
+          git rev-parse HEAD > vm-fixtures/commit.txt
+          (cd vm-fixtures && sha256sum boot-probe.iso ventoy-*-linux.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v5
         with:
-          name: vendroid-ci-boot-probe
-          path: vm-outputs/boot-probe.iso
-          retention-days: 30
+          name: vendroid-ci-usb-fixtures
+          path: vm-fixtures/
+          compression-level: 0
+          retention-days: 5
           if-no-files-found: error
 
   third-party-source:
@@ -354,13 +369,27 @@ jobs:
       VENDROID_EXPECTED_VERSION: ${{ needs.android-inputs.outputs.version }}${{ matrix.version_suffix }}
       VENDROID_TEST_USB_BUS: ${{ matrix.controller }}.0
       VENDROID_EVIDENCE_DIR: ${{ github.workspace }}/vm-outputs/validation
-      VENDROID_BOOT_PROBE_ISO: ${{ github.workspace }}/vm-outputs/boot-probe.iso
+      VENDROID_BOOT_PROBE_ISO: ${{ github.workspace }}/vm-fixtures/boot-probe.iso
       VENDROID_LINUX_BOOT_ISO: ${{ github.workspace }}/.vendroid-cache/alpine-standard-3.24.4-x86_64.iso
-      VENDROID_PAYLOAD_FIXTURES: ${{ github.workspace }}/.vendroid-cache
+      VENDROID_PAYLOAD_FIXTURES: ${{ github.workspace }}/vm-fixtures
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Install QEMU
+        id: qemu-packages
+        background: true
+        run: |
+          sudo sed -i \
+            's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
+            /etc/apt/apt-mirrors.txt
+          sudo apt-get update -o Acquire::Retries=3
+          packages=(qemu-system-x86 qemu-utils ovmf exfatprogs exfat-fuse fdisk)
+          if [[ "$VENDROID_TEST_CHANNEL" == preview && "$VENDROID_TEST_USB_BUS" == xhci.0 ]]; then
+            packages+=(ffmpeg)
+          fi
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends "${packages[@]}"
 
       - name: Download test APK
         uses: actions/download-artifact@v5
@@ -368,57 +397,30 @@ jobs:
           name: ${{ matrix.artifact }}
           path: apk
 
-      - name: Download boot probe
+      - name: Download shared USB fixtures
         uses: actions/download-artifact@v5
         with:
-          name: vendroid-ci-boot-probe
-          path: vm-outputs
-
-      - name: Install QEMU
+          name: vendroid-ci-usb-fixtures
+          path: vm-fixtures
+      - name: Verify test fixtures and runner tools
         run: |
-          sudo sed -i \
-            's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
-            /etc/apt/apt-mirrors.txt
-          sudo apt-get update -o Acquire::Retries=3
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf exfatprogs exfat-fuse fdisk ffmpeg mtools xz-utils
+          test "$(cat vm-fixtures/commit.txt)" = "$GITHUB_SHA"
+          (cd vm-fixtures && sha256sum --check --strict SHA256SUMS)
+          "$ANDROID_HOME/platform-tools/adb" version
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          mkdir -p vm-outputs/{validation,logcat} .vendroid-cache
+          grep -m1 '^model name' /proc/cpuinfo > vm-outputs/cpu.txt
+          nproc >> vm-outputs/cpu.txt
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install pinned Secure Boot variable tool
+      - name: Fetch pinned Linux ISO for the real boot
+        if: matrix.controller == 'xhci'
         run: |
-          # virt-fw-vars writes the Ventoy MOK into a copy of Ubuntu's Microsoft-key OVMF variables.
-          uv tool install --python 3.12 'virt-firmware==26.10'
-          tool="$(uv tool dir --bin)/virt-fw-vars"
-          "$tool" --help | grep -q -- '--add-mok'
-          echo "VENDROID_VIRT_FW_VARS=$tool" >> "$GITHUB_ENV"
-          ls -l /usr/share/OVMF/OVMF_CODE_4M.secboot.fd /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
-            /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
-          "$tool" --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd --print
-
-      - name: Fetch pinned version fixtures
-        run: |
-          mkdir -p vm-outputs/validation .vendroid-cache
-          curl --fail --location --retry 3 --output .vendroid-cache/ventoy-1.1.15-linux.tar.gz \
-            https://github.com/ventoy/Ventoy/releases/download/v1.1.15/ventoy-1.1.15-linux.tar.gz
-          curl --fail --location --retry 3 --output .vendroid-cache/ventoy-1.1.18-linux.tar.gz \
-            https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-linux.tar.gz
-          echo 'dfed601b689fa4f552bc4c44dc0a45ef893226630fb11f43ca3ab618ff429279  .vendroid-cache/ventoy-1.1.15-linux.tar.gz' | sha256sum -c -
-          echo 'd86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54  .vendroid-cache/ventoy-1.1.18-linux.tar.gz' | sha256sum -c -
-          # Relabel the verified boot files as 1.1.99 for a repeatable downgrade refusal check
-          # that does not depend on the latest upstream release.
-          bash appium-tests/scripts/make-relabelled-payload.sh \
-            .vendroid-cache/ventoy-1.1.18-linux.tar.gz 1.1.18 1.1.99 .vendroid-cache/ventoy-1.1.99-linux.tar.gz
-          # Test-only Linux ISO for the Ventoy Linux-hook boot; never packaged.
-          if [ "${{ matrix.controller }}" = xhci ]; then
-            curl --fail --location --retry 3 --output "$VENDROID_LINUX_BOOT_ISO" \
-              https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-standard-3.24.4-x86_64.iso
-            echo "92e3e4e4c6b8e265a889278de2a633c0f1456ca52820952666ecb395c3d23582  $VENDROID_LINUX_BOOT_ISO" | sha256sum -c -
-          fi
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 --output "$VENDROID_LINUX_BOOT_ISO" \
+            https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-standard-3.24.4-x86_64.iso
+          echo "92e3e4e4c6b8e265a889278de2a633c0f1456ca52820952666ecb395c3d23582  $VENDROID_LINUX_BOOT_ISO" | sha256sum --check --strict
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -433,7 +435,6 @@ jobs:
           npm ci
           sudo mkdir -p "$VM_DIR"
           sudo chown "$USER" "$VM_DIR"
-          mkdir -p ../vm-outputs/logcat
 
       - name: Restore Bliss OS cache
         id: bliss-cache
@@ -441,6 +442,19 @@ jobs:
         with:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
+
+      - wait: qemu-packages
+      - name: Install pinned Secure Boot variable tool
+        if: matrix.controller == 'xhci'
+        run: |
+          # virt-fw-vars writes the Ventoy MOK into a copy of Ubuntu's Microsoft-key OVMF variables.
+          uv tool install --python 3.12 'virt-firmware==26.10'
+          tool="$(uv tool dir --bin)/virt-fw-vars"
+          "$tool" --help | grep -q -- '--add-mok'
+          echo "VENDROID_VIRT_FW_VARS=$tool" >> "$GITHUB_ENV"
+          ls -l /usr/share/OVMF/OVMF_CODE_4M.secboot.fd /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+          "$tool" --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd --print
 
       - name: Prepare Bliss OS
         timeout-minutes: 15
@@ -456,8 +470,11 @@ jobs:
           key: blissos-${{ env.BLISSOS_FILE }}-${{ hashFiles('appium-tests/scripts/prepare-vm.sh') }}
           path: ${{ env.VM_DIR }}
 
-      - name: Run QEMU and Appium tests
-        uses: etchdroid/qemu-kvm-action@v1
+      # Packages are already installed above. The all-in-one action repeats apt
+      # and installs the desktop recording stack even for headless runs.
+      - name: Start Bliss OS
+        id: bliss
+        uses: etchdroid/qemu-kvm-action/start@v1
         with:
           kernel: ${{ env.VM_DIR }}/kernel
           initrd: ${{ env.VM_DIR }}/initrd.img
@@ -492,20 +509,37 @@ jobs:
             unix:/tmp/qmp.sock,server=on,wait=off
             -monitor
             unix:/tmp/qemu-monitor.sock,server=on,wait=off
-          run: |
-            cd appium-tests
-            export LOGCAT_DIR="$PWD/../vm-outputs/logcat"
-            ./scripts/wait-vm-startup.sh
-            adb install -r ../apk/*.apk
-            sha256sum ../apk/*.apk > ../vm-outputs/apk.sha256
-            git rev-parse HEAD > ../vm-outputs/commit.txt
-            adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee ../vm-outputs/package.txt
-            grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" ../vm-outputs/package.txt
-            adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
-            # validation-tools runs the host-only suites; the VM runs only the Appium suites.
-            uv run pytest -sv tests/test_languages.py tests/test_qemu.py tests/test_vendroid_smoke.py \
-              --tb=native --junit-xml=../vm-outputs/junit.xml
-            uv run pytest -sv tests/test_store_screenshots.py --tb=native --junit-xml=../vm-outputs/store-screenshots-junit.xml
+      - name: Run Appium and USB tests
+        working-directory: appium-tests
+        shell: bash
+        run: |
+          export LOGCAT_DIR="$PWD/../vm-outputs/logcat"
+          ./scripts/wait-vm-startup.sh
+          adb install -r ../apk/*.apk
+          sha256sum ../apk/*.apk > ../vm-outputs/apk.sha256
+          git rev-parse HEAD > ../vm-outputs/commit.txt
+          adb shell dumpsys package "$VENDROID_PACKAGE_NAME" | tee ../vm-outputs/package.txt
+          grep -q "versionName=${VENDROID_EXPECTED_VERSION}$" ../vm-outputs/package.txt
+          adb logcat -d > "$LOGCAT_DIR/0_before.log" 2>&1
+          # The home and locale suites use the same APK and initial VM on either controller.
+          # The longer xHCI suite keeps its channel-specific storage and firmware coverage.
+          if [ "$VENDROID_TEST_USB_BUS" = uhci.0 ]; then
+            uv run --locked --no-dev pytest -sv tests/test_languages.py tests/test_qemu.py tests/test_vendroid_smoke.py \
+              --durations=10 --tb=native --junit-xml=../vm-outputs/junit.xml
+          else
+            uv run --locked --no-dev pytest -sv tests/test_qemu.py \
+              --durations=10 --tb=native --junit-xml=../vm-outputs/junit.xml
+          fi
+          if [ "$VENDROID_TEST_USB_BUS" = xhci.0 ] && [ "$VENDROID_TEST_CHANNEL" != gpt-candidate ]; then
+            uv run --locked --no-dev pytest -sv tests/test_store_screenshots.py \
+              --tb=native --junit-xml=../vm-outputs/store-screenshots-junit.xml
+          fi
+
+      - name: Stop Bliss OS
+        if: always() && steps.bliss.outputs.run-id != ''
+        uses: etchdroid/qemu-kvm-action/stop@v1
+        with:
+          run-id: ${{ steps.bliss.outputs.run-id }}
 
       - name: Upload QEMU validation evidence
         if: always()
@@ -519,7 +553,7 @@ jobs:
             vm-outputs/*.xml
             vm-outputs/*.log
             vm-outputs/logcat/
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   validation-summary:
