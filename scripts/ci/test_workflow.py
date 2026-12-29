@@ -97,6 +97,16 @@ class WorkflowTest(unittest.TestCase):
                 if "upload-artifact" in step.get("uses", "") and "continue-on-error" not in step:
                     self.assertEqual(step["with"]["if-no-files-found"], "error")
 
+    def test_every_appium_test_module_has_an_execution_path(self):
+        appium = ROOT / "appium-tests"
+        harness = "\n".join(step.get("run", "") for step in JOBS["validation-tools"]["steps"]
+                            if step.get("working-directory") == "appium-tests")
+        guest = (appium / "scripts/run-bliss.sh").read_text(encoding="utf-8")
+        for path in (appium / "tests").rglob("test_*.py"):
+            relative = path.relative_to(appium).as_posix()
+            scheduled = relative in guest or (path.parent == appium / "tests" and f"-p {path.name} " in harness)
+            self.assertTrue(scheduled, f"Schedule {relative} in validation-tools or run-bliss.sh")
+
     def test_background_installations_are_joined_before_use(self):
         for job in JOBS.values():
             pending = set()

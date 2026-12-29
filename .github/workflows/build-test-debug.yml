@@ -129,9 +129,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_service_recording.py -v
       - name: Test bounded VM preparation
         working-directory: appium-tests
-        run: |
-          python3 -m unittest discover -s scripts -p test_prepare_vm.py -v
-          python3 -m unittest discover -s scripts -p test_run_bliss.py -v
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Test Google Play publishing boundaries
         run: |
           python3 -m pip install -r scripts/play/requirements.txt
