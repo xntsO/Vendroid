@@ -477,7 +477,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
     evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
     evidence.mkdir(parents=True, exist_ok=True)
     report = {**validation_identity(driver, profile), "usb_bus": validation_bus,
-              "layout": profile.layout, "cards": {}, "passed": False}
+              "layout": profile.layout, "cards": {}}
 
     def save():
         (evidence / "card-reader.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -499,6 +499,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
 
     original_settings = {}
     attached = False
+    installed = False
     try:
         with guest_usb_attachment(guest_log):
             qemu.add_managed_usb_card_reader("card-reader", bus=validation_bus, slots=slots)
@@ -518,6 +519,7 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
         save()
         app.reveal_confirmation_control(driver, "ventoyAdvancedOptionsButton", direction="up")
         install_with_profile(driver, profile, "SLOT3")
+        installed = True
 
         # Reopen the same reader, identify the installed card in the destructive
         # dialog and cancel. The independent host inspection below must still find it intact.
@@ -545,11 +547,15 @@ def test_card_reader_installs_only_on_selected_slot(driver, qemu, validation_bus
             report["cards"][str(lun)]["after_sha256"] = file_digest(path)
         save()
 
-    for lun, card in report["cards"].items():
-        changed = card["before_sha256"] != card["after_sha256"]
-        assert changed == (lun == "2"), f"Unexpected change status for card LUN {lun}: {changed}"
-    report["installed"] = inspect_image(cards[2], profile.layout, expected_secure_boot=True)
-    verify_ventoy_options(cards[2], "SLOT3", 1, 64 * 1024)
+        # A lost Android session during the rescan must never hide a bad install
+        # or a change to a neighboring card. Check the detached images first.
+        if installed:
+            for lun, card in report["cards"].items():
+                changed = card["before_sha256"] != card["after_sha256"]
+                assert changed == (lun == "2"), f"Unexpected change status for card LUN {lun}: {changed}"
+            report["installed"] = inspect_image(cards[2], profile.layout, expected_secure_boot=True)
+            verify_ventoy_options(cards[2], "SLOT3", 1, 64 * 1024)
+            save()
     report["passed"] = True
     save()
 
@@ -650,7 +656,7 @@ def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive,
     evidence = Path(os.environ["VENDROID_EVIDENCE_DIR"])
     evidence.mkdir(parents=True, exist_ok=True)
     report_path = evidence / "secure-boot-policy.json"
-    report = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus, "passed": False}
+    report = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus}
 
     def save():
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
