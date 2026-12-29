@@ -17,7 +17,8 @@ function New-Run {
     param([hashtable]$With = @{})
     $value = @{
         id = 100; event = 'push'; head_branch = 'main'; head_sha = $tested; run_attempt = 1; run_number = 1
-        status = 'completed'; conclusion = 'success'; run_started_at = '2026-12-29T10:00:00Z'
+        status = 'completed'; conclusion = 'success'
+        created_at = '2026-12-29T10:00:00Z'; run_started_at = '2026-12-29T10:00:00Z'
         display_title = "Build and test $tested"
     }
     foreach ($key in $With.Keys) { $value[$key] = $With[$key] }
@@ -91,6 +92,7 @@ function Invoke-Verify {
     $failure = $null
     $lines = @()
     $global:LASTEXITCODE = 0
+    Set-StrictMode -Version Latest  # A caller's strict mode must not change any result.
     try { $lines = & $verify @Parameters *>&1 | ForEach-Object { "$_" } } catch { $failure = "$_" }
     @{
         output = $lines -join "`n"; error = $failure; exit = $LASTEXITCODE; sleeps = $mock.sleeps; watches = $mock.watches
@@ -114,6 +116,7 @@ $unsignedJobs = @((New-Job $apkJob 'skipped'), (New-Job $exportJob 'skipped'))
 $dispatch = @{ event = 'workflow_dispatch'; display_title = 'Build and test 0123abc' }
 $later = @{ id = 200; run_number = 2; run_started_at = '2026-12-29T11:00:00Z' }
 $running = @{ status = 'in_progress'; conclusion = $null }
+$queued = @{ status = 'queued'; conclusion = $null; run_started_at = $null }
 $signed = @{ event = 'workflow_dispatch'; display_title = 'Signed candidate 0123abc' }
 
 # Reused without a dispatch.
@@ -143,6 +146,10 @@ $cases = [ordered]@{
     'an old run whose rerun failed after a pass' = @{ runs = @((New-Run @{ run_number = 2 }),
         (New-Run @{ id = 50; run_attempt = 2; conclusion = 'failure'; run_started_at = '2026-12-29T12:00:00Z' })) }
     'a signed failure after a pass' = @{ runs = @((New-Run), (New-Run ($signed + $later + @{ conclusion = 'failure' }))) }
+    'a failure that started in the same second as a pass' = @{ runs = @((New-Run),
+        (New-Run @{ id = 200; run_number = 2; conclusion = 'failure' })) }
+    'an old run whose rerun is queued without a start time' = @{ runs = @((New-Run @{ run_number = 2 }),
+        (New-Run ($queued + @{ id = 50; run_attempt = 2; created_at = '2026-12-29T09:00:00Z' }))) }
     'only a signed pass' = @{ runs = @(New-Run $signed) }
     'only a running signed build' = @{ runs = @(New-Run ($signed + $running)) }
     'a passed rerun' = @{ runs = @(New-Run @{ run_attempt = 2 }) }
@@ -177,6 +184,14 @@ Assert-Case 'follows a running match' ($result.dispatches -eq 0 -and -not $resul
 $result = Invoke-Verify -State $state
 Assert-Case 'shows the progress of an unfinished run' ($result.watches -eq 0 -and
     $result.calls -match 'run view 100 ' -and $result.output -notmatch 'passed') $result
+foreach ($name in 'a null', 'an empty', 'no') {
+    $new = New-Run ($queued + @{ id = 200; run_number = 2; created_at = '2026-12-29T11:00:00Z' })
+    if ($name -eq 'an empty') { $new.run_started_at = '' }
+    if ($name -eq 'no') { $new.Remove('run_started_at') }
+    $result = Invoke-Verify -State @{ runs = @((New-Run), $new) }
+    Assert-Case "follows a newer queued run with $name start time" ($result.dispatches -eq 0 -and -not $result.error -and
+        $result.output -match 'Following unfinished run 200 ' -and $result.output -notmatch 'Reusing') $result
+}
 $result = Invoke-Verify -Parameters @{ Wait = $true } -State ($state + @{ laterHead = 'b' * 40 })
 Assert-Case 'reports a branch that moved during the wait' (-not $result.error -and
     $result.output -match "main is now at b{40}. This result covers only $tested") $result

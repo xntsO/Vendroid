@@ -7,6 +7,8 @@ param(
     [switch]$Fresh
 )
 
+# The checks below read a missing detail as empty and reject it. A caller's strict mode would throw instead.
+Set-StrictMode -Off
 $ErrorActionPreference = 'Stop'
 $repository = 'xntsO/Vendroid'
 $workflow = 'build-test-debug.yml'
@@ -42,6 +44,15 @@ function Test-OrdinaryRun {
     $Run.display_title -cmatch '^Build and test\s\S+$'
 }
 
+# A queued run can lack a start time, so a first attempt then uses its creation time. A rerun keeps its old
+# creation time. Without a usable time a run counts as the newest, so an older pass cannot hide it.
+function Get-StartTime {
+    param($Run)
+    if ($Run.run_started_at) { return [DateTimeOffset]$Run.run_started_at }
+    if ($Run.run_attempt -eq 1 -and $Run.created_at) { return [DateTimeOffset]$Run.created_at }
+    [DateTimeOffset]::MaxValue
+}
+
 # The newest run for this branch and commit decides, so an older pass never hides a later failure.
 # PR runs test a merge commit instead. Signed and key-export runs are never reused, but a failed one counts.
 function Find-Run {
@@ -49,7 +60,7 @@ function Find-Run {
     $branch = [Uri]::EscapeDataString($Ref)
     $runs = (Get-Api "actions/workflows/$workflow/runs?branch=$branch&head_sha=$Sha&per_page=100").workflow_runs |
         Where-Object { $_.event -in 'push', 'workflow_dispatch' -and $_.head_branch -ceq $Ref -and $_.head_sha -ceq $Sha } |
-        Sort-Object run_started_at, run_number -Descending  # A rerun changes its start time, not its creation time.
+        Sort-Object { Get-StartTime $_ }, run_number -Descending
     foreach ($candidate in $runs) {
         $failed = $candidate.status -eq 'completed' -and $candidate.conclusion -ne 'success'
         if ($failed -or (Test-OrdinaryRun $candidate)) { return $candidate }
