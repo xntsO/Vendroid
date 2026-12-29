@@ -22,7 +22,7 @@ if [[ ${1:-} == --fresh ]]; then
     qemu-img create -f qcow2 "$stick" 2G
     # Drop stale offline transports and Appium forwards on this dedicated runner.
     if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-        timeout 15 adb kill-server
+        timeout 15 adb kill-server || echo "::warning::ADB reset failed. Checking the new guest connection directly."
     fi
 fi
 qmp="${QEMU_QMP_PATH:-/tmp/qmp.sock}"

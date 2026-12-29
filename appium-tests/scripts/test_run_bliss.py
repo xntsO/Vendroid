@@ -23,6 +23,7 @@ class BlissLauncherTest(unittest.TestCase):
         self.stub("qemu-img", 'echo "$*" >> "$VM_DIR/images"; touch "$4"')
         self.stub("uv", 'echo "$*" >> "$VM_DIR/calls"; exit "$TEST_EXIT"')
         self.stub("adb", """echo "$*" >> "$VM_DIR/adb-calls"
+if [[ "$1" == kill-server ]]; then exit "${ADB_RESET_STATUS:-0}"; fi
 if [[ "$1" == connect && ! -S "$QEMU_QMP_PATH" ]]; then exit 1; fi
 if [[ "$*" == *"dumpsys package"* ]]; then echo "versionName=1"; fi
 exit 0""")
@@ -122,6 +123,14 @@ PY""")
         self.assertEqual(self.launch(controller="xhci", fresh=True).returncode, 3)
         self.assertFalse(Path((self.root / "new-disk").read_text().strip()).parent.exists())
         self.assertFalse((self.root / "guests").exists())
+
+    def test_absent_adb_server_still_requires_the_replacement_to_come_online(self):
+        result = self.launch(fresh=True, extra_env={"ADB_RESET_STATUS": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADB reset failed", result.stdout)
+        adb = (self.root / "adb-calls").read_text().splitlines()
+        self.assertLess(adb.index("kill-server"), adb.index("connect localhost:5556"))
+        self.assertLess(adb.index("-s localhost:5556 shell true"), adb.index("-s localhost:5556 install -r ../apk/test.apk"))
 
     def test_replacement_failure_stops_without_a_third_guest(self):
         self.assertEqual(self.launch(controller="xhci", fresh=True, exit_code=1).returncode, 1)
