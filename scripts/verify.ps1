@@ -35,7 +35,7 @@ function Get-Api {
 
 function Test-OrdinaryRun {
     param($Run)
-    $Run.display_title -cmatch '^Build and test \S+$'
+    $Run.display_title -cmatch '^Build and test\s\S+$'
 }
 
 # The newest run for this branch and commit decides, so an older pass never hides a later failure.
@@ -116,7 +116,7 @@ if (-not $RunId) {
             '--workflow', $workflow, '--event', 'workflow_dispatch',
             '--branch', $Ref, '--limit', '30', '--json', 'databaseId,displayTitle,headSha') | ConvertFrom-Json
         # Signed runs use another title prefix, but every title ends with the unique ID.
-        $match = $runs | Where-Object { $_.displayTitle.EndsWith(" $validationId") } | Select-Object -First 1
+        $match = $runs | Where-Object { $_.displayTitle -cmatch "\s$validationId$" } | Select-Object -First 1
         if ($match) { $RunId = [string]$match.databaseId; break }
         Start-Sleep -Seconds 3
     } while ([DateTime]::UtcNow -lt $deadline)
