@@ -112,21 +112,25 @@ class ValidationDrive:
 
 @pytest.fixture
 def guest_log(driver, request):
-    # Depend on driver so capture covers removal and restoration of the original stick.
+    # Start capture before attaching this test's own image or card reader.
     return Path(Config.LOGCAT_DIR) / f"{request.node.name}.log" if Config.LOGCAT_DIR else None
 
 
-@pytest.fixture
-def validation_bus(qemu, guest_log):
-    """Replace the VM's original stick with exactly one test device at a time."""
+@pytest.fixture(scope="module")
+def validation_bus(qemu, request):
+    """Keep the blank stick disconnected between cases. Each case still owns a fresh disk."""
+    events = os.environ.get("VENDROID_USB_LOG")
     original = qemu.get_block_device(Config.QEMU_USB_DEV_ID)["inserted"]["image"]
     qemu.detach_usb_drive(Config.QEMU_USB_DEV_ID)
     try:
         yield os.environ.get("VENDROID_TEST_USB_BUS", "uhci.0")
     finally:
-        with guest_usb_attachment(guest_log):
-            qemu.add_usb_drive(Config.QEMU_USB_DEV_ID, bus=Config.QEMU_USB_BUS,
-                               file=original["filename"], format=original["format"])
+        # A failed CI guest shuts down without running the screenshot suite.
+        # Never attach another disk to a guest which has lost its connection.
+        if not events or not request.session.testsfailed:
+            with guest_usb_attachment(Path(events) if events else None):
+                qemu.add_usb_drive(Config.QEMU_USB_DEV_ID, bus=Config.QEMU_USB_BUS,
+                                   file=original["filename"], format=original["format"])
 
 
 @pytest.fixture

@@ -150,6 +150,47 @@ class GuestUsbAttachmentTest(unittest.TestCase):
         pause.assert_called_once_with(3)
         restart.assert_called_once_with()
 
+    def test_one_placeholder_swap_keeps_independent_test_drives_and_a_fresh_restore_event(self):
+        from tests import test_qemu
+
+        bus_lease = contextmanager(test_qemu.validation_bus.__wrapped__)
+        drive_lease = contextmanager(test_qemu.validation_drive.__wrapped__)
+        with tempfile.TemporaryDirectory() as directory:
+            log, events = Path(directory) / "case.log", Path(directory) / "usb-host.log"
+            log.touch()
+            events.write_bytes(self.added)
+            qemu, request = Mock(), Mock()
+            request.param = 4096
+            request.session.testsfailed = 0
+            qemu.get_block_device.return_value = {"inserted": {"image": {"filename": "base", "format": "qcow2"}}}
+            qemu.add_managed_usb_drive.side_effect = lambda *a, **kw: log.write_bytes(log.read_bytes() + self.added)
+            qemu.add_usb_drive.side_effect = lambda *a, **kw: events.write_bytes(events.read_bytes() + self.added)
+            with (patch.dict("os.environ", {"VENDROID_USB_LOG": str(events)}),
+                  patch.object(utils.time, "sleep") as pause, bus_lease(qemu, request) as bus):
+                with drive_lease(qemu, request, bus, log) as first:
+                    first.path.write_bytes(b"dirty")
+                self.assertFalse(first.path.exists())
+                with drive_lease(qemu, request, bus, log) as second:
+                    self.assertNotEqual(first.path, second.path)
+                    self.assertEqual(second.path.read_bytes(), bytes(4096))
+                qemu.add_usb_drive.assert_not_called()
+            self.assertEqual(2, qemu.add_managed_usb_drive.call_count)
+            self.assertEqual(3, qemu.detach_usb_drive.call_count)
+            qemu.add_usb_drive.assert_called_once_with(test_qemu.Config.QEMU_USB_DEV_ID,
+                                                       bus=test_qemu.Config.QEMU_USB_BUS,
+                                                       file="base", format="qcow2")
+            self.assertEqual(pause.call_args_list, [call(3), call(3), call(3)])
+
+    def test_disposable_guest_with_a_failed_test_does_not_receive_another_stick(self):
+        from tests import test_qemu
+
+        qemu, request = Mock(), Mock()
+        qemu.get_block_device.return_value = {"inserted": {"image": {"filename": "base", "format": "qcow2"}}}
+        with (patch.dict("os.environ", {"VENDROID_USB_LOG": "offline.log"}),
+              contextmanager(test_qemu.validation_bus.__wrapped__)(qemu, request)):
+            request.session.testsfailed = 1
+        qemu.add_usb_drive.assert_not_called()
+
 
 class CaptureSettingsTest(unittest.TestCase):
     def test_restore_both_explicit_and_unset_indicators(self):
