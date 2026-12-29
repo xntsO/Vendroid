@@ -128,31 +128,42 @@ class ConfirmationScrollTest(unittest.TestCase):
                 driver.find_elements.assert_called_with("xpath", f'//*[@resource-id="{tag}"]')
 
 
+def _fake_element(*, resource_id="", content_desc="", enabled="true", displayed=True):
+    element = Mock()
+    element.is_displayed.return_value = displayed
+    attributes = {"resource-id": resource_id, "content-desc": content_desc, "enabled": enabled}
+    element.get_attribute.side_effect = lambda name: attributes.get(name)
+    return element
+
+
 class PermissionTrace:
-    def __init__(self, frames):
+    def __init__(self, frames, *, granted_resource_id=""):
         self.frames = frames
         self.frame = (False, False)
-        self.granted = Mock()
-        self.granted.is_displayed.return_value = True
-        self.ok = Mock()
-        self.ok.is_displayed.return_value = True
-        self.ok.get_attribute.return_value = "true"
+        self.granted = _fake_element(resource_id=granted_resource_id, content_desc="Permission granted")
+        self.ok = _fake_element(resource_id="android:id/button1", enabled="true")
         self.confirmation = Mock()
         self.confirmation.is_displayed.return_value = True
-        self.confirmation.get_attribute.side_effect = lambda attribute: self.frame[2]
-        self.install_selector = Mock()
-        self.install_selector.is_displayed.return_value = True
+        self.confirmation.get_attribute.side_effect = (
+            lambda attribute: "writeImageButton" if attribute == "resource-id" else self.frame[2]
+        )
+        self.install_selector = _fake_element(resource_id="ventoyInstallPartitionStyleButton")
+        self.queries = []
 
     def find_elements(self, by, value):
-        if value == '//*[@content-desc="Permission granted"]':
-            return [self.granted] if self.frame[0] else []
-        if value == '//*[@resource-id="writeImageButton"]':
-            return [self.confirmation] if len(self.frame) > 2 else []
-        if value == actions._POST_SCAN_CONTROL_XPATH:
-            return [self.install_selector] if len(self.frame) > 3 and self.frame[3] else []
-        if value == '//*[@package="com.android.systemui" and @resource-id="android:id/button1" and @text="OK"]':
-            return [self.ok] if self.frame[1] else []
-        raise AssertionError(f"Unexpected USB permission XPath: {value}")
+        self.queries.append(value)
+        if value != actions._USB_PERMISSION_STATE_XPATH:
+            raise AssertionError(f"Unexpected USB permission XPath: {value}")
+        found = []
+        if self.frame[0]:
+            found.append(self.granted)
+        if len(self.frame) > 2:
+            found.append(self.confirmation)
+        if len(self.frame) > 3 and self.frame[3]:
+            found.append(self.install_selector)
+        if self.frame[1]:
+            found.append(self.ok)
+        return found
 
     def until(self, predicate):
         for frame in self.frames:
@@ -166,19 +177,22 @@ class DeviceSelectionTrace:
     def __init__(self, frames):
         self.frames = frames
         self.frame = None
-        self.row = Mock()
-        self.row.is_displayed.return_value = True
-        self.row.get_attribute.return_value = "true"
-        self.confirmation = Mock()
-        self.confirmation.is_displayed.return_value = True
+        self.row = _fake_element(resource_id="usbDeviceListItem", enabled="true")
+        self.confirmation = _fake_element(resource_id="writeImageButton", enabled="true")
         self.queries = []
 
     def find_elements(self, by, value):
         self.queries.append(value)
-        if value == '//*[@resource-id="usbDeviceListItem"]':
-            return [self.row] if self.frame == "picker" else []
+        if value == actions._USB_SELECTION_XPATH:
+            if self.frame == "picker":
+                return [self.row]
+            if self.frame == "confirmation":
+                return [self.confirmation]
+            if self.frame == "both":
+                return [self.row, self.confirmation]
+            return []
         if value == '//*[@resource-id="writeImageButton"]':
-            return [self.confirmation] if self.frame == "confirmation" else []
+            return [self.confirmation] if self.frame in ("confirmation", "both") else []
         raise AssertionError("Device selection must use actionable tags, not decorative descriptions")
 
     def until(self, predicate):
@@ -202,9 +216,21 @@ class UsbDeviceSelectionTest(unittest.TestCase):
         self.select(trace)
         trace.row.click.assert_called_once()
         self.assertEqual(trace.frame, "confirmation")
+        self.assertEqual(trace.queries, [
+            actions._USB_SELECTION_XPATH,
+            actions._USB_SELECTION_XPATH,
+            '//*[@resource-id="writeImageButton"]',
+            '//*[@resource-id="writeImageButton"]',
+        ])
 
     def test_an_already_selected_device_needs_no_picker_click(self):
         trace = DeviceSelectionTrace(["confirmation"])
+        self.select(trace)
+        trace.row.click.assert_not_called()
+        self.assertEqual(trace.queries, [actions._USB_SELECTION_XPATH])
+
+    def test_confirmation_takes_precedence_over_a_visible_picker_row(self):
+        trace = DeviceSelectionTrace(["both"])
         self.select(trace)
         trace.row.click.assert_not_called()
 
@@ -213,13 +239,13 @@ class UsbDeviceSelectionTest(unittest.TestCase):
         with self.assertRaises(TimeoutException):
             self.select(trace)
         trace.row.click.assert_not_called()
+        self.assertEqual(len(trace.queries), 2)
 
     def test_hidden_or_disabled_rows_do_not_select_a_device(self):
         for displayed, enabled in ((False, "true"), (True, "false")):
             with self.subTest(displayed=displayed, enabled=enabled):
                 trace = DeviceSelectionTrace(["picker"])
-                trace.row.is_displayed.return_value = displayed
-                trace.row.get_attribute.return_value = enabled
+                trace.row = _fake_element(resource_id="usbDeviceListItem", enabled=enabled, displayed=displayed)
                 with self.assertRaises(TimeoutException):
                     self.select(trace)
                 trace.row.click.assert_not_called()
@@ -239,9 +265,15 @@ class UsbPermissionTest(unittest.TestCase):
         self.grant(trace)
         trace.ok.click.assert_called_once()
         self.assertTrue(trace.frame[0])
+        self.assertEqual(len(trace.queries), 4)
 
     def test_existing_permission_needs_no_system_dialog(self):
         trace = PermissionTrace([(True, False)])
+        self.grant(trace)
+        trace.ok.click.assert_not_called()
+
+    def test_merged_grant_button_with_permission_granted_desc_confirms_grant(self):
+        trace = PermissionTrace([(True, False, "false")], granted_resource_id="grantUsbPermissionButton")
         self.grant(trace)
         trace.ok.click.assert_not_called()
 
@@ -256,6 +288,13 @@ class UsbPermissionTest(unittest.TestCase):
             self.grant(trace)
         trace.ok.click.assert_called_once()
 
+    def test_disabled_system_dialog_ok_button_is_not_clicked(self):
+        trace = PermissionTrace([(False, True), (False, False)])
+        trace.ok = _fake_element(resource_id="android:id/button1", enabled="false")
+        with self.assertRaises(TimeoutException):
+            self.grant(trace)
+        trace.ok.click.assert_not_called()
+
     def test_ready_action_confirms_grant_when_ready_card_hides_the_checkmark(self):
         # Real CI showed the footer enabled after the grant while the taller
         # ready card moved the checkmark out of the accessibility viewport.
@@ -265,6 +304,7 @@ class UsbPermissionTest(unittest.TestCase):
         self.grant(trace)
         trace.ok.click.assert_called_once()
         self.assertFalse(trace.frame[0])
+        self.assertEqual(len(trace.queries), 3)
 
     def test_ready_action_can_confirm_existing_permission_without_a_dialog(self):
         trace = PermissionTrace([(False, False, "true")])
@@ -330,27 +370,63 @@ class UsbPermissionTest(unittest.TestCase):
             "ventoyClearButton",
             "ventoyRequiresPreview",
         ):
-            self.assertIn(f'@resource-id="{tag}"', actions._POST_SCAN_CONTROL_XPATH)
+            self.assertIn(f'@resource-id="{tag}"', actions._USB_PERMISSION_STATE_XPATH)
+        self.assertIn(actions._PERMISSION_DIALOG_OK_PREDICATE, actions._USB_PERMISSION_STATE_XPATH)
 
     def test_get_wait_retries_when_recomposition_invalidates_a_permission_element(self):
         stale = Mock()
         stale.is_displayed.side_effect = StaleElementReferenceException("stale during recomposition")
-        ready = Mock()
-        ready.is_displayed.return_value = True
+        ready = _fake_element(resource_id="ventoyInstallPartitionStyleButton")
         polls = [0]
 
         class FlakyDriver:
             def find_elements(self, by, value):
-                if value == '//*[@content-desc="Permission granted"]':
-                    polls[0] += 1
-                    return [stale] if polls[0] == 1 else []
-                if value == actions._POST_SCAN_CONTROL_XPATH:
-                    return [ready]
-                return []
+                if value != actions._USB_PERMISSION_STATE_XPATH:
+                    raise AssertionError(f"Unexpected USB permission XPath: {value}")
+                polls[0] += 1
+                return [stale] if polls[0] == 1 else [ready]
 
         result = utils.get_wait(FlakyDriver(), timeout=2).until(actions._complete_usb_permission)
         self.assertTrue(result)
         self.assertEqual(polls[0], 2)
+
+
+class WaitPollingTest(unittest.TestCase):
+    def test_wait_for_success_uses_strict_textview_xpath_and_two_second_polling(self):
+        driver = Mock()
+        with patch.object(actions, "wait_for_element") as wait:
+            actions.wait_for_success(driver, timeout=240)
+        wait.assert_called_once_with(
+            driver,
+            '//android.widget.TextView[@resource-id="success_write_title"]',
+            timeout=240,
+            poll_frequency=2.0,
+        )
+
+    def test_get_wait_and_wait_for_element_propagate_poll_frequency_and_preserve_default(self):
+        driver = Mock()
+        element = Mock()
+        driver.find_element.return_value = element
+
+        default_wait = utils.get_wait(driver)
+        self.assertEqual(default_wait._poll, 0.5)
+
+        slow_wait = utils.get_wait(driver, timeout=240, poll_frequency=2.0)
+        self.assertEqual(slow_wait._poll, 2.0)
+
+        with patch.object(utils, "get_wait", wraps=utils.get_wait) as get_wait:
+            found = utils.wait_for_element(
+                driver,
+                '//android.widget.TextView[@resource-id="success_write_title"]',
+                timeout=120,
+                poll_frequency=2.0,
+            )
+        self.assertIs(found, element)
+        get_wait.assert_called_once_with(driver, 120, poll_frequency=2.0)
+        driver.find_element.assert_called_once_with(
+            by=utils.AppiumBy.XPATH,
+            value='//android.widget.TextView[@resource-id="success_write_title"]',
+        )
 
 
 if __name__ == "__main__":

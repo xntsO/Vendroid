@@ -50,7 +50,12 @@ def capture_failure_screen(driver, evidence_dir, name):
             print(f"Could not capture failure {suffix}: {error}")
 
 
-def get_wait(driver: appium.webdriver.Remote, timeout: float = 3) -> WebDriverWait:
+def get_wait(
+    driver: appium.webdriver.Remote,
+    timeout: float = 3,
+    *,
+    poll_frequency: float = 0.5,
+) -> WebDriverWait:
     """
 
     :rtype: object
@@ -58,6 +63,7 @@ def get_wait(driver: appium.webdriver.Remote, timeout: float = 3) -> WebDriverWa
     return WebDriverWait(
         driver,
         timeout,
+        poll_frequency=poll_frequency,
         ignored_exceptions=(
             ElementNotVisibleException,
             NoSuchElementException,
@@ -70,8 +76,10 @@ def wait_for_element(
     driver: appium.webdriver.Remote,
     xpath: str,
     timeout: float = 3,
+    *,
+    poll_frequency: float = 0.5,
 ) -> appium.webdriver.WebElement:
-    wait = get_wait(driver, timeout)
+    wait = get_wait(driver, timeout, poll_frequency=poll_frequency)
     return wait.until(
         lambda x: x.find_element(
             by=AppiumBy.XPATH,
