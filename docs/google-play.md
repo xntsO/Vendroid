@@ -70,7 +70,10 @@ install time stay in beta until each passes its own [hardware checks](validation
 
 The `Prepare or publish Google Play` workflow validates the selected commit, builds and
 checks the signed bundle, then uploads it through the Android Publisher API.
-Publishing a GitHub prerelease selects the Vendroid beta channel. It uploads to
+A numbered beta tag such as `v0.3.0-beta.1` starts its full verification when
+the GitHub prerelease is published. Pushing the tag alone leaves verification to
+that event. The Play workflow verifies the selected commit even if Play publishing
+is disabled. With publishing enabled, a verified prerelease uploads to
 Play's closed `alpha` track by default and attaches the signed beta APK and its
 checksum to the prerelease. Publishing a stable GitHub release selects `production`,
 but only when the repository variable `VENDROID_PLAY_PRODUCTION_ENABLED` is `true`.

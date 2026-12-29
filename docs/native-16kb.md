@@ -17,6 +17,8 @@ The pinned libusb JNI adapter passes `NULL` to three `ReleaseLongArrayElements` 
 
 Preparation builds all four existing ABIs with explicit maximum and common ELF page sizes of 16384. It replaces only JNI `.so` entries in the upstream AARs and checks that every other entry, including bytecode, resources, and consumer rules, remains byte-for-byte identical. The original POMs retain their transitive dependencies. Gradle resolves these two coordinates exclusively from `.vendroid-cache/native-16kb/maven`, so missing preparation cannot fall back to the incompatible prebuilts.
 
+Each unsigned run rebuilds the libraries once in **Prepare checked Android inputs**. Debug and all three optimized jobs download that run's `vendroid-android-inputs`, verify the revision and hashes, then check their own packaged libraries. Signing jobs rebuild in their own workspace. The shared intermediate files expire after five days. The per-APK reports include the tested commit and provenance for 30 days.
+
 `.vendroid-cache/native-16kb/provenance.json` records source pins, the checked source patch and before/after hashes, original and rebuilt artifact hashes, unchanged bytecode hashes, and each rebuilt native library hash. Retain it with the APK/AAB validation evidence.
 
 ## Artifact checks

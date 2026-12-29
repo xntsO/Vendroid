@@ -9,13 +9,14 @@ Vendroid uses Python, pytest, Appium, and QEMU to exercise the Android UI and US
 
 ## Continuous integration
 
-GitHub Actions is the authoritative test environment. It:
+GitHub Actions is the authoritative test environment.
 
-1. Builds the optimized FOSS APK.
-2. Restores or prepares a Bliss OS VM.
-3. Starts QEMU with an emulated USB drive.
-4. Installs the APK through ADB.
-5. Runs the applicable pytest suite and retains successful and failed evidence for 30 days.
+1. Build stable, Preview and GPT candidate APKs from shared verified inputs.
+2. Restore or prepare a separate Bliss OS VM for each APK and controller.
+3. Start the headless guest with `scripts/run-bliss.sh`, install the APK through ADB and retain its identity and hash.
+4. Run the USB lifecycle and mirror tests on both controllers. UHCI also runs language and smoke checks. xHCI runs the full storage policy and Secure Boot cases.
+5. Boot verified copies of the detached disk through BIOS and UEFI while Android continues. Collect every result before the lifecycle test can pass.
+6. Check the six evidence sets against the Android reports. Retain diagnostics for 30 days.
 
 See [the validation guide](../docs/validation.md) for automated layout, preservation, update, reconnect, repair, large-capacity and firmware boot coverage, the PowerShell command that starts it remotely, and the minimal one-USB physical check.
 
