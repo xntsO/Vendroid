@@ -1,7 +1,9 @@
 """Guard the actual Actions graph, including PR coverage and distribution boundaries."""
 
+import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -171,6 +173,49 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(replacement["if"], "steps.guest.outputs.replace == 'true'")
             self.assertEqual(replacement["run"], "bash appium-tests/scripts/run-bliss.sh --fresh")
             self.assertIn("vm-outputs/guest-crash/", steps[-1]["with"]["path"])
+
+    def test_linux_iso_reconnects_only_on_transfer_failure_and_always_checks_the_digest(self):
+        vm = JOBS["qemu-preview"]
+        step, = [s for s in vm["steps"] if s.get("id") == "linux-iso"]
+        self.assertEqual("true", step["background"])
+        filename = Path(vm["env"]["VENDROID_LINUX_BOOT_ISO"]).name
+        # Keep the workflow's command, but pin it to a tiny local fixture instead.
+        command, pins = re.subn(r"[a-f0-9]{64}", hashlib.sha256(b"good").hexdigest(), step["run"])
+        self.assertEqual(pins, 1)
+        mock = """
+        curl() {
+            echo "$*" >> calls
+            if [[ "$SCENARIO" == slow* && "$*" == *--speed-limit* ]]; then
+                printf partial > "$VENDROID_LINUX_BOOT_ISO"
+                return 28
+            fi
+            if [[ "$SCENARIO" == *corrupt ]]; then
+                printf corrupt > "$VENDROID_LINUX_BOOT_ISO"
+            else
+                printf good > "$VENDROID_LINUX_BOOT_ISO"
+            fi
+        }
+        """
+        for scenario, bus, count, success in (
+            ("fast", "uhci.0", 0, True), ("fast", "xhci.0", 1, True), ("slow", "xhci.0", 2, True),
+            ("corrupt", "xhci.0", 1, False), ("slow-corrupt", "xhci.0", 2, False),
+        ):
+            with self.subTest(bus=bus, scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                calls = Path(tmp, "calls")
+                calls.touch()
+                env = dict(os.environ, VENDROID_LINUX_BOOT_ISO=str(Path(tmp, filename)),
+                           VENDROID_TEST_USB_BUS=bus, SCENARIO=scenario)
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", mock + command],
+                                        env=env, cwd=tmp, capture_output=True)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                attempts = calls.read_text().splitlines()
+                self.assertEqual(len(attempts), count)
+                if attempts:
+                    self.assertIn("--speed-time 10", attempts[0])
+                    self.assertTrue(all(line.endswith("/" + filename) for line in attempts))
+                if count == 2:
+                    self.assertIn("--retry 3", attempts[1])
+                    self.assertNotIn("--speed-limit", attempts[1])
 
     def test_background_installations_are_joined_before_use(self):
         for job in JOBS.values():
