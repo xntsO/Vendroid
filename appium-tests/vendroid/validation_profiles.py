@@ -33,6 +33,8 @@ PROFILES = {
     ),
 }
 
+# Only the xHCI lifecycle carries the Alpine ISO. Capacity tests use a different disk.
+LIFECYCLE_BYTES = {"uhci": 256 * 1024**2, "xhci": 1024**3}
 LARGE_DRIVE_BYTES = 3 * 1024**4
 CARD_BYTES = 256 * 1024**2
 

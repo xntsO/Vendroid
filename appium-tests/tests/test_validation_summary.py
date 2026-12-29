@@ -49,9 +49,11 @@ class ValidationSummaryTest(unittest.TestCase):
                 checkpoints = []
                 for name in sorted(required):
                     details = None
+                    checkpoint = {"name": name, "source_sha256": "1" * 64, "copy_sha256": "1" * 64,
+                                  "image_bytes": (1024 if controller == "xhci" else 256) * 1024**2}
                     if name == summary.LINUX_BOOT_CHECKPOINT:
                         run = evidence / summary.LINUX_BOOT_DIRECTORY / "linux-fixture"
-                        details = {"passed": True, "modes": {}}
+                        details = {"passed": True, "modes": {}, "checkpoint": checkpoint}
                         for mode in ("bios", "uefi"):
                             (run / mode).mkdir(parents=True)
                             (run / mode / "serial.log").write_text(
@@ -64,7 +66,7 @@ class ValidationSummaryTest(unittest.TestCase):
                         details = {"default": "mbr", "gpt_enabled": profile.gpt_enabled}
                     elif name in summary.BOOT_DIRECTORIES:
                         run = evidence / summary.BOOT_DIRECTORIES[name] / "firmware-fixture"
-                        details = {"passed": True, "modes": {}}
+                        details = {"passed": True, "modes": {}, "checkpoint": checkpoint}
                         for mode in ("bios", "uefi"):
                             mode_directory = run / mode
                             mode_directory.mkdir(parents=True)
@@ -320,6 +322,22 @@ class ValidationSummaryTest(unittest.TestCase):
                 serial.write_text(text, encoding="utf-8")
                 self.assertFalse(self.result()[1])
                 serial.write_bytes(kept)
+
+    def test_boot_copies_must_match_the_exact_installation_and_named_checkpoint(self):
+        lifecycle = self.path("lifecycle.json")
+        copy = self.path(f"{summary.LINUX_BOOT_DIRECTORY}/linux-fixture/report.json")
+        original = lifecycle.read_text()
+        for change in ({"name": "boot-after-update"}, {"image_bytes": 0}, {"copy_sha256": "c" * 64},
+                       {"source_sha256": "c" * 64, "copy_sha256": "c" * 64},
+                       {"source_sha256": "", "copy_sha256": ""}):
+            with self.subTest(change=change):
+                report = json.loads(original)
+                linux = next(item["details"] for item in report["checkpoints"]
+                             if item["name"] == summary.LINUX_BOOT_CHECKPOINT)
+                linux["checkpoint"].update(change)
+                self.write(lifecycle, report)
+                self.write(copy, linux)
+                self.assertFalse(self.result()[1])
 
     def test_uhci_lifecycle_does_not_require_the_alpine_boot(self):
         lifecycle = self.path("lifecycle.json", controller="uhci")

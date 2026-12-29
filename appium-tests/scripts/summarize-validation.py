@@ -16,7 +16,7 @@ from vendroid.ci_evidence import check_vm_evidence
 from vendroid.firmware_validation import (
     BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
 )
-from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, PROFILES, configured_version
+from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, LIFECYCLE_BYTES, PROFILES, configured_version
 
 
 COMMON_CHECKPOINTS = {
@@ -106,8 +106,20 @@ def lifecycle_passed(report, profile, controller, commit, base_version, evidence
     policy = by_name["partition-style-policy"]["details"]
     if policy.get("default") != "mbr" or policy.get("gpt_enabled") is not profile.gpt_enabled:
         return False
-    if controller == LINUX_BOOT_CONTROLLER and not linux_boot_passed(by_name[LINUX_BOOT_CHECKPOINT]["details"], evidence):
-        return False
+    # Each boot must trace to its own detached application-created image.
+    # Linux gets its ISO only after copying the very same installation as the probe.
+    for name in expected.intersection(BOOT_DIRECTORIES.keys() | {LINUX_BOOT_CHECKPOINT}):
+        checkpoint = by_name[name]["details"]["checkpoint"]
+        if (checkpoint["name"] != name or not re.fullmatch(r"[a-f0-9]{64}", checkpoint["source_sha256"])
+                or checkpoint["source_sha256"] != checkpoint["copy_sha256"]
+                or checkpoint["image_bytes"] != LIFECYCLE_BYTES[controller]):
+            return False
+    if controller == LINUX_BOOT_CONTROLLER:
+        linux = by_name[LINUX_BOOT_CHECKPOINT]["details"]
+        probe = by_name["boot-after-install"]["details"]
+        if (linux["checkpoint"]["source_sha256"] != probe["checkpoint"]["source_sha256"]
+                or not linux_boot_passed(linux, evidence)):
+            return False
     return all(boot_passed(by_name[name]["details"], evidence, directory)
                for name, directory in BOOT_DIRECTORIES.items() if name in expected)
 
