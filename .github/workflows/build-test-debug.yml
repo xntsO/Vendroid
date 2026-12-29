@@ -427,6 +427,7 @@ jobs:
           mkdir -p vm-outputs/{validation,logcat} .vendroid-cache
           grep -m1 '^model name' /proc/cpuinfo > vm-outputs/cpu.txt
           nproc >> vm-outputs/cpu.txt
+          printf '%s\n' "$GITHUB_RUN_ID" > vm-outputs/run-id.txt
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
@@ -551,7 +552,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/benchmark.py --live --output ci-timings.json
+        run: python3 scripts/ci/benchmark.py --live --evidence validation-evidence --output ci-timings.json
       - name: Retain job and step timings
         if: github.workflow == 'Build and test' && github.run_attempt == 1
         continue-on-error: true
