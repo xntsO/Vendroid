@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vendroid.android_evidence import VARIANTS, check_apk_reports, check_lint, check_unit_tests
 from vendroid.ci_evidence import check_vm_evidence
 from vendroid.firmware_validation import (
-    BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, secure_boot_rejections,
+    BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state,
+    probe_boot_state, secure_boot_rejections,
 )
 from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, LIFECYCLE_BYTES, PROFILES, configured_version
 
@@ -52,9 +53,7 @@ def identity_matches(report, profile, controller, commit, base_version):
 
 
 def clean_probe(lines, firmware):
-    return (BOOT_MARKER in lines and f"VENDROID_CI_BOOT_FIRMWARE={firmware}" in lines
-            and not any("error: file" in line and "/boot/grub/" in line and ".mod" in line
-                        and "not found" in line for line in lines))
+    return probe_boot_state(lines, firmware)["passed"]
 
 
 def boot_passed(boot, evidence, directory):

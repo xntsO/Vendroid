@@ -245,15 +245,41 @@ def _capture_screen(qmp_path: Path, output: Path) -> None:
                         break
 
 
+_TERMINAL_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[()][0-9A-Za-z]|[=>78])")
+
+
+def probe_module_errors(lines: list[str]) -> list[str]:
+    """Return GRUB module load or lockdown error lines from a probe serial log."""
+    errors = []
+    for raw in lines:
+        line = _TERMINAL_ESCAPES.sub("", raw).strip()
+        lower = line.lower()
+        if not lower.startswith("error:"):
+            continue
+        if (("/boot/grub/" in lower and ".mod" in lower
+             and ("not found" in lower or "prohibited" in lower or "verification" in lower))
+                or "prohibited by secure boot policy" in lower
+                or ("module" in lower and "prohibited" in lower)):
+            errors.append(line)
+    return errors
+
+
+def probe_boot_state(lines: list[str], firmware: str) -> dict:
+    """Require the probe marker and matching firmware with no GRUB module errors."""
+    marker = BOOT_MARKER in lines
+    firmware_seen = f"VENDROID_CI_BOOT_FIRMWARE={firmware}" in lines
+    module_errors = probe_module_errors(lines)
+    return {
+        "marker_seen": marker,
+        "firmware_seen": firmware_seen,
+        "module_errors": module_errors,
+        "passed": marker and firmware_seen and not module_errors,
+    }
+
+
 def _probe_state(mode: str):
-    expected_firmware = f"VENDROID_CI_BOOT_FIRMWARE={'pc' if mode == 'bios' else 'efi'}"
-
-    def state(lines: list[str]) -> dict:
-        marker = BOOT_MARKER in lines
-        firmware = expected_firmware in lines
-        return {"marker_seen": marker, "firmware_seen": firmware, "passed": marker and firmware}
-
-    return state
+    expected_firmware = "pc" if mode == "bios" else "efi"
+    return lambda lines: probe_boot_state(lines, expected_firmware)
 
 
 def linux_boot_state(lines: list[str]) -> dict:
@@ -373,6 +399,8 @@ def _boot_mode(
                     result.update(state(text.splitlines()))
                     if result["passed"]:
                         break
+                    if result.get("marker_seen") and result.get("firmware_seen") and result.get("module_errors"):
+                        break
                     if process.poll() is not None:
                         # Read once more after exit to catch the final serial write.
                         result.update(state(serial.read_text(encoding="utf-8", errors="replace").splitlines()))
@@ -396,7 +424,12 @@ def _boot_mode(
                 _stop_process(process)
                 result["returncode"] = process.returncode
         if not result["passed"]:
-            result["error"] = "Checkpoint cancelled" if result.get("cancelled") else failure_message
+            if result.get("cancelled"):
+                result["error"] = "Checkpoint cancelled"
+            elif result.get("marker_seen") and result.get("firmware_seen") and result.get("module_errors"):
+                result["error"] = f"GRUB module errors in probe console: {result['module_errors'][0]}"
+            else:
+                result["error"] = failure_message
     except (OSError, subprocess.SubprocessError) as error:
         result["passed"] = False
         result["error"] = str(error)
@@ -484,7 +517,6 @@ SECURE_BOOT_REJECTIONS = (
     "Verification failed", "Security Violation", "Access Denied", "failed to load Boot",
     "MokManager", "MOK management", "Boot Violation",
 )
-_TERMINAL_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[()][0-9A-Za-z]|[=>78])")
 SECURE_BOOT_LIMITATIONS = [
     "Uses Ubuntu's OVMF Secure Boot build and Microsoft keys in QEMU, not vendor firmware or real key "
     "enrollment through MokManager; the Ventoy certificate is written to MokList before boot.",

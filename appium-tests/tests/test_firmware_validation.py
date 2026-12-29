@@ -40,8 +40,23 @@ class LinuxBootStateTest(unittest.TestCase):
 
     def test_probe_state_keeps_its_marker_and_firmware_requirements(self):
         state = firmware._probe_state("uefi")
-        self.assertTrue(state([firmware.BOOT_MARKER, "VENDROID_CI_BOOT_FIRMWARE=efi"])["passed"])
+        clean = state([firmware.BOOT_MARKER, "VENDROID_CI_BOOT_FIRMWARE=efi"])
+        self.assertTrue(clean["passed"])
+        self.assertEqual([], clean["module_errors"])
         self.assertFalse(state([firmware.BOOT_MARKER, "VENDROID_CI_BOOT_FIRMWARE=pc"])["passed"])
+        for error_line in (
+            "error: file `/boot/grub/x86_64-efi/part_bsd.mod' not found.",
+            "error: prohibited by secure boot policy.",
+            "\x1b[0merror: file `/boot/grub/x86_64-efi/part_bsd.mod' prohibited by secure boot policy.",
+            "error: loading module part_bsd is prohibited.",
+            "error: verification requested but nobody cares: /boot/grub/x86_64-efi/part_bsd.mod.",
+        ):
+            with self.subTest(error_line=error_line):
+                dirty = state([error_line, firmware.BOOT_MARKER, "VENDROID_CI_BOOT_FIRMWARE=efi"])
+                self.assertFalse(dirty["passed"])
+                self.assertTrue(dirty["marker_seen"])
+                self.assertTrue(dirty["firmware_seen"])
+                self.assertEqual(1, len(dirty["module_errors"]))
 
     def test_only_the_xhci_jobs_require_the_linux_boot(self):
         self.assertTrue(firmware.linux_boot_required("xhci.0"))
@@ -501,6 +516,34 @@ class BootLoopTest(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertNotIn("stop_condition_seen", result)
         self.assertLess(result["elapsed_seconds"], 15)
+
+    def test_probe_module_errors_fail_a_positive_run_without_waiting_for_timeout(self):
+        for name, error_line in (
+            ("missing-mod", "error: file `/boot/grub/x86_64-efi/part_bsd.mod' not found."),
+            ("prohibited-mod", "error: prohibited by secure boot policy."),
+        ):
+            with self.subTest(name=name), mock.patch.dict(
+                os.environ,
+                {"FAKE_QEMU_SERIAL": f"{error_line}\n{firmware.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"},
+            ):
+                result = firmware._boot_mode(
+                    self.root / "disk.img", self.root / name, "uefi", str(self.qemu),
+                    timeout=30, usb_controller="xhci", firmware=self.firmware,
+                )
+            self.assertFalse(result["passed"])
+            self.assertFalse(result["timed_out"])
+            self.assertTrue(result["marker_seen"])
+            self.assertTrue(result["firmware_seen"])
+            self.assertEqual([error_line], result["module_errors"])
+            self.assertIn("GRUB module errors", result["error"])
+            self.assertLess(result["elapsed_seconds"], 15)
+
+    def test_negative_control_still_passes_with_secure_boot_refusal_and_prohibited_module_log(self):
+        serial_text = "Verification failed: (0x1A) Security Violation\nerror: prohibited by secure boot policy.\n"
+        result = self.run_boot(serial_text, "refused-with-prohibited")
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["stop_condition_seen"])
+        self.assertTrue(firmware.negative_control_state(serial_text, result)["passed"])
 
 
 if __name__ == "__main__":
