@@ -493,7 +493,7 @@ jobs:
           sudo chown "$(id -u)" /dev/kvm
           bash appium-tests/scripts/run-bliss.sh || {
             status=$?
-            if [[ $status != 1 || $VENDROID_TEST_CHANNEL != preview || $VENDROID_TEST_USB_BUS != xhci.0 ||
+            if [[ $status != 1 || $VENDROID_TEST_USB_BUS != xhci.0 ||
                   ! -f vm-outputs/logcat/disconnect.txt ]]; then exit "$status"; fi
             PYTHONPATH=appium-tests python3 -m vendroid.guest_crash vm-outputs || exit "$status"
             echo 'replace=true' >> "$GITHUB_OUTPUT"

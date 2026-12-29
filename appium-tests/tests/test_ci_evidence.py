@@ -200,6 +200,10 @@ class VmEvidenceGateTest(unittest.TestCase):
             (previous / filename).write_bytes((directory / filename).read_bytes())
         lost_guest(previous)
         self.assertEqual(self.check(directory), _default_cases("xhci")[0])
+        (directory / "guest-replacement.txt").write_text("unknown")
+        with self.assertRaises(ValueError):
+            self.check(directory)
+        (directory / "guest-replacement.txt").write_text("guest-crash")
         (previous / "commit.txt").write_text("0" * 40)
         with self.assertRaises(ValueError):
             self.check(directory)
@@ -211,6 +215,25 @@ class VmEvidenceGateTest(unittest.TestCase):
         (directory / "junit.xml").unlink()
         with self.assertRaises(OSError):
             self.check(directory)
+
+    def test_rescan_recovery_requires_xhci_on_every_channel(self):
+        from scripts.test_guest_crash import lost_guest
+
+        for channel in PROFILES:
+            for bus in ("xhci", "uhci"):
+                directory = self.make_dir(channel, bus)
+                previous = directory / "guest-crash"
+                previous.mkdir()
+                for filename in ("commit.txt", "apk.sha256"):
+                    (previous / filename).write_bytes((directory / filename).read_bytes())
+                (directory / "guest-replacement.txt").write_text("guest-crash")
+                lost_guest(previous, "test_clear_ventoy_to_exfat_and_unallocated")
+                with self.subTest(channel=channel, bus=bus):
+                    if bus == "xhci":
+                        self.assertEqual(self.check(directory, channel, bus), _default_cases(bus)[0])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "outside xHCI"):
+                            self.check(directory, channel, bus)
 
     def test_accepts_ui_tests_skipped_or_omitted_on_xhci(self):
         passed, _ = _default_cases("xhci")

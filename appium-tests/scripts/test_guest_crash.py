@@ -25,21 +25,26 @@ OFFLINE = ('failed on setup with "selenium.common.exceptions.WebDriverException:
            'adbExec. Original error: pm clear; Command output: adb: device offline"')
 
 
-def lost_guest(root):
+def lost_guest(root, case=CASE):
     logs = root / "logcat"
     logs.mkdir(exist_ok=True)
-    (logs / f"{CASE}.log").write_text(TRACE)
-    note_disconnect(logs, CASE)
+    (logs / f"{case}.log").write_text(TRACE)
+    note_disconnect(logs, case)
     evidence = root / "validation"
     evidence.mkdir(exist_ok=True)
     (evidence / "lifecycle.json").write_text('{"passed": true, "checkpoints": [{"passed": true}]}')
+    (evidence / "secure-boot.json").write_text('{"passed": true}')
     document = ET.Element("testsuites")
     suite = ET.SubElement(document, "testsuite", tests="4", failures="1", errors="3", skipped="0")
-    ET.SubElement(suite, "testcase", name="test_ventoy_lifecycle_and_firmware")
-    ET.SubElement(ET.SubElement(suite, "testcase", name=CASE), "failure", message=DISCONNECT)
-    ET.SubElement(ET.SubElement(suite, "testcase", name=CASE), "error",
+    def testcase(name):
+        return ET.SubElement(suite, "testcase", name=name, classname="tests.test_qemu")
+
+    testcase("test_ventoy_lifecycle_and_firmware")
+    message = DISCONNECT.replace("test_large_sparse_drive_policy", case.partition("[")[0])
+    ET.SubElement(testcase(case), "failure", message=message)
+    ET.SubElement(testcase(case), "error",
                   message='failed on teardown with "TimeoutError: Android did not announce the new QEMU USB drive in log"')
-    last = ET.SubElement(suite, "testcase", name="test_mirror_check_starts_without_age_entry")
+    last = testcase("test_mirror_check_starts_without_age_entry")
     ET.SubElement(last, "error", message=OFFLINE)
     ET.SubElement(last, "error", message='failed on teardown with "selenium.common.exceptions.WebDriverException: '
                   'Message: Error executing adbExec. Original error: settings delete global hidden_api_policy '
@@ -78,6 +83,15 @@ class GuestCrashTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_guest_crash(self.root)
 
+    def test_delayed_backtrace_must_match_the_earlier_fatal_signal(self):
+        self.log.write_text(TRACE.splitlines()[0] + "\n")
+        note_disconnect(self.root / "logcat", CASE)
+        self.log.write_bytes(TRACE.replace("\n", "\r\n").encode())
+        verify_guest_crash(self.root)
+        self.log.write_text(TRACE.replace("pid: 837", "pid: 123"))
+        with self.assertRaises(ValueError):
+            verify_guest_crash(self.root)
+
     def test_vendroid_crash_anr_or_other_native_fault_vetoes_recovery(self):
         for other in ("E AndroidRuntime: Process: io.github.xntso.vendroid, PID: 33",
                       "ANR in io.github.xntso.vendroid", "F libc    : Fatal signal 6 (SIGABRT)"):
@@ -90,7 +104,9 @@ class GuestCrashTest(unittest.TestCase):
         original = path.read_text()
         for before, after in (("socket hang up", "TimeoutException"), ("adb: device offline", "disk corrupt"),
                               ("restart_and_scan", "write_image"), ("TimeoutError", "AssertionError"),
-                              ('failures="1"', 'failures="2"'), ("hidden_api_policy", "write_image")):
+                              ('failures="1"', 'failures="2"'), ("hidden_api_policy", "write_image"),
+                              ("test_ventoy_lifecycle_and_firmware", "unrelated_test"),
+                              ("tests.test_qemu", "tests.test_languages")):
             with self.subTest(before=before), self.assertRaises(ValueError):
                 path.write_text(original.replace(before, after))
                 verify_guest_crash(self.root)
@@ -101,6 +117,9 @@ class GuestCrashTest(unittest.TestCase):
             archive_guest(self.root)
         self.assertTrue(self.log.exists())
         (self.root / "validation/secure-boot.json").unlink()
+        with self.assertRaises(OSError):
+            archive_guest(self.root)
+        (self.root / "validation/secure-boot.json").write_text('{"passed": true}')
         (self.root / "validation/lifecycle.json").write_text('{"passed": true, "checkpoints": [{"passed": false}]}')
         with self.assertRaises(ValueError):
             archive_guest(self.root)

@@ -303,11 +303,12 @@ def check_vm_evidence(
     expected_junit_policy(controller)
     root = Path(directory)
     previous = root / "guest-crash"
-    if (root / "guest-replacement.txt").is_file() != previous.is_dir():
-        raise ValueError("Missing replacement marker or original guest diagnostics")
-    if previous.exists():
-        if profile.channel != "preview" or controller != "xhci":
-            raise ValueError("Unexpected replacement outside Preview xHCI")
+    marker = root / "guest-replacement.txt"
+    if previous.exists() or marker.exists():
+        if not previous.is_dir() or not marker.is_file() or marker.read_text().strip() != previous.name:
+            raise ValueError("Missing replacement marker or original guest diagnostics")
+        if controller != "xhci":
+            raise ValueError("Unexpected replacement outside xHCI")
         check_commit_file(previous / "commit.txt", commit)
         check_apk_sha256_file(previous / "apk.sha256", apk_sha256)
         verify_guest_crash(previous)
