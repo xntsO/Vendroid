@@ -232,17 +232,28 @@ class QemuCommandTest(unittest.TestCase):
 
 
 class NegativeControlTest(unittest.TestCase):
-    def test_a_refusal_or_a_deadline_without_the_probe_passes(self):
+    def test_an_explicit_refusal_without_the_probe_passes(self):
         shim = "\x1b[0m\x1b[37;40mVerification failed: (0x1A) Security Violation\r\nFailed to start MokManager\r\n"
         ovmf = 'BdsDxe: failed to load Boot0001 "UEFI QEMU USB HARDDRIVE" from PciRoot(0x0): Access Denied\r\n'
-        for text, timed_out, rejections in (
-            (shim, False, ["Verification failed", "Security Violation", "MokManager"]),
-            (ovmf, False, ["Access Denied", "failed to load Boot"]),
-            ("BdsDxe: loading Boot0001\r\n", True, []),
+        for text, rejections in (
+            (shim, ["Verification failed", "Security Violation"]),
+            (ovmf, ["Access Denied"]),
+        ):
+            with self.subTest(text=text):
+                state = firmware.negative_control_state(text, {"launched": True, "timed_out": False})
+                self.assertEqual({"rejections": rejections, "booted": False, "passed": True}, state)
+
+    def test_a_deadline_missing_media_or_a_menu_cannot_prove_enforcement(self):
+        for text, timed_out in (
+            ("BdsDxe: loading Boot0001\r\n", True),
+            ("BdsDxe: failed to load Boot0001: Not Found", False),
+            ("Starting MokManager\nMOK management", False),
+            ("Security Violation", True),
+            ("Access Denied\nVENDROID_CI_\x1b[0mBOOT_OK", False),
         ):
             with self.subTest(text=text):
                 state = firmware.negative_control_state(text, {"launched": True, "timed_out": timed_out})
-                self.assertEqual({"rejections": rejections, "booted": False, "passed": True}, state)
+                self.assertFalse(state["passed"])
 
     def test_the_probe_a_launch_failure_or_a_silent_exit_fails(self):
         booted = f"Verification failed\n{firmware.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"

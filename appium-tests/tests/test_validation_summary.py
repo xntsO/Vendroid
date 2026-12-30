@@ -16,6 +16,7 @@ _spec = importlib.util.spec_from_file_location(
 summary = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(summary)
 from vendroid.android_evidence import UnitTestResults
+from vendroid.firmware_validation import BOOT_MARKER
 from vendroid.validation_profiles import configured_profile
 
 COMMIT = "a" * 40
@@ -74,7 +75,7 @@ class ValidationSummaryTest(unittest.TestCase):
                             mode_directory.mkdir(parents=True)
                             firmware = "pc" if mode == "bios" else "efi"
                             (mode_directory / "serial.log").write_text(
-                                f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE={firmware}\n", encoding="utf-8",
+                                f"{BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE={firmware}\n", encoding="utf-8",
                             )
                             details["modes"][mode] = {
                                 "passed": True, "marker_seen": True, "firmware_seen": True,
@@ -115,7 +116,7 @@ class ValidationSummaryTest(unittest.TestCase):
                         "unallocated_rescan": "ready-to-install",
                     })
                     run = evidence / summary.SECURE_BOOT_DIRECTORY / "secureboot-fixture"
-                    for role, text in (("positive", f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
+                    for role, text in (("positive", f"{BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
                                        ("negative", "\x1b[0mVerification failed: (0x1A) Security Violation\r\n")):
                         (run / role).mkdir(parents=True)
                         (run / role / "serial.log").write_text(text, encoding="utf-8")
@@ -123,7 +124,7 @@ class ValidationSummaryTest(unittest.TestCase):
                         "positive": {"passed": True, "marker_seen": True, "firmware_seen": True,
                                      "secure_boot_enforced": True, "mok_enrolled": True},
                         "negative": {"passed": True, "marker_seen": False, "booted": False, "timed_out": False,
-                                     "secure_boot_enforced": True, "mok_enrolled": False,
+                                     "secure_boot_enforced": True, "mok_enrolled": False, "launched": True,
                                      "rejections": ["Verification failed", "Security Violation"]},
                     }}
                     self.write(run / "report.json", boot)
@@ -133,7 +134,7 @@ class ValidationSummaryTest(unittest.TestCase):
                     })
                     if profile.channel == "preview":
                         disabled_run = evidence / summary.SECURE_BOOT_DISABLED_DIRECTORY / "secureboot-fixture"
-                        for role, text in (("positive", f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
+                        for role, text in (("positive", f"{BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n"),
                                            ("negative", "BdsDxe: failed to load Boot0001: Access Denied\r\n")):
                             (disabled_run / role).mkdir(parents=True)
                             (disabled_run / role / "serial.log").write_text(text, encoding="utf-8")
@@ -143,7 +144,7 @@ class ValidationSummaryTest(unittest.TestCase):
                                 "positive": {"passed": True, "marker_seen": True, "firmware_seen": True,
                                              "secure_boot_enforced": False, "mok_enrolled": False},
                                 "negative": {"passed": True, "marker_seen": False, "booted": False, "timed_out": False,
-                                             "secure_boot_enforced": True, "mok_enrolled": False,
+                                             "secure_boot_enforced": True, "mok_enrolled": False, "launched": True,
                                              "rejections": ["Access Denied"]},
                             },
                         }
@@ -316,7 +317,7 @@ class ValidationSummaryTest(unittest.TestCase):
                 path.unlink()
                 self.assertFalse(self.result()[1])
                 path.write_bytes(original)
-        self.path("boot-install/firmware-fixture/uefi/serial.log").write_text(summary.BOOT_MARKER + "\n")
+        self.path("boot-install/firmware-fixture/uefi/serial.log").write_text(BOOT_MARKER + "\n")
         self.assertFalse(self.result()[1])
 
     def test_marker_does_not_hide_missing_or_prohibited_probe_modules(self):
@@ -511,6 +512,10 @@ class ValidationSummaryTest(unittest.TestCase):
             assign("boot", "checks", "negative", "mok_enrolled", True),
             assign("boot", "checks", "negative", "marker_seen", True),
             assign("boot", "checks", "negative", "marker_seen", None),
+            assign("boot", "checks", "negative", "launched", False),
+            assign("boot", "checks", "negative", "timed_out", True),
+            assign("boot", "checks", "negative", "booted", True),
+            assign("boot", "checks", "negative", "rejections", ["Access Denied"]),
         )
         path, run_report = self.secure_boot_reports()
         original, original_run = path.read_bytes(), run_report.read_bytes()
@@ -544,8 +549,8 @@ class ValidationSummaryTest(unittest.TestCase):
         negative = run_report.parent / "negative" / "serial.log"
         kept_positive, kept_negative = positive.read_bytes(), negative.read_bytes()
         for log, text in ((positive, "VENDROID_CI_BOOT_FIRMWARE=efi\n"),
-                          (positive, f"{summary.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=pc\n"),
-                          (negative, f"Verification failed\n{summary.BOOT_MARKER}\n"),
+                          (positive, f"{BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=pc\n"),
+                          (negative, f"Verification failed\n{BOOT_MARKER}\n"),
                           (negative, "BdsDxe: loading Boot0001\n")):
             with self.subTest(log=log.parent.name, text=text):
                 log.write_text(text, encoding="utf-8")
@@ -555,10 +560,16 @@ class ValidationSummaryTest(unittest.TestCase):
         positive.unlink()
         self.assertFalse(self.result()[1])
         positive.write_bytes(kept_positive)
-        # Without a visible refusal, the negative control must have run to its deadline.
+        # An unresponsive guest might never have attempted the boot.
         negative.write_text("BdsDxe: loading Boot0001\n", encoding="utf-8")
         self.change_secure_boot(lambda report: report["boot"]["checks"]["negative"].update(timed_out=True))
-        self.assertTrue(self.result()[1])
+        self.assertFalse(self.result()[1])
+
+    def test_disabled_preview_policy_still_needs_the_refusal_on_the_console(self):
+        path = self.path(summary.SECURE_BOOT_DISABLED_DIRECTORY, channel="preview")
+        negative = path / "secureboot-fixture" / "negative" / "serial.log"
+        negative.write_text("BdsDxe: failed to load Boot0001: Not Found\n", encoding="utf-8")
+        self.assertFalse(self.result()[1])
 
     def test_missing_or_tampered_secure_boot_policy_blocks_validation(self):
         for channel in summary.PROFILES:
