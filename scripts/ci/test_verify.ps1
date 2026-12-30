@@ -92,10 +92,11 @@ function Invoke-Verify {
     }
     foreach ($key in $State.Keys) { $mock[$key] = $State[$key] }
     $failure = $null
-    $lines = @()
+    # A terminating error prevents assignment of a pipeline's earlier output.
+    $lines = [System.Collections.Generic.List[string]]::new()
     $global:LASTEXITCODE = 0
     Set-StrictMode -Version Latest  # A caller's strict mode must not change any result.
-    try { $lines = & $verify @Parameters *>&1 | ForEach-Object { "$_" } } catch { $failure = "$_" }
+    try { & $verify @Parameters *>&1 | ForEach-Object { $lines.Add([string]$_) } } catch { $failure = "$_" }
     @{
         output = $lines -join "`n"; error = $failure; exit = $LASTEXITCODE; sleeps = $mock.sleeps; watches = $mock.watches
         calls = $mock.calls -join "`n"; dispatches = @($mock.calls -like 'workflow run *').Count
