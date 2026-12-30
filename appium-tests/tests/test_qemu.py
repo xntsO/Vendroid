@@ -172,7 +172,7 @@ def assert_detected_version(driver, version):
 def wait_for_write(driver, recording=None):
     """Measure time after the confirmation tap until Android shows success, including UI prompts."""
     started = monotonic()
-    app.skip_lay_flat_sheet(driver)
+    app.confirm_lay_flat_sheet(driver)
     if recording is not None:
         recording.capture_active_service()
     app.wait_for_success(driver, timeout=240)
@@ -421,7 +421,7 @@ def test_large_sparse_drive_policy(driver, validation_drive):
         app.open_ventoy_advanced_options(driver)
         app.configure_ventoy_options(driver, "LARGE", 1, "64 KiB", partition_style="GPT (Preview)")
         app.confirm_write_image(driver)
-        app.skip_lay_flat_sheet(driver)
+        app.confirm_lay_flat_sheet(driver)
         app.wait_for_success(driver, timeout=300)
         drive.detach()
         result = inspect_image(drive.path, "gpt")
@@ -443,7 +443,7 @@ def install_with_profile(driver, profile, label):
     app.open_ventoy_advanced_options(driver)
     app.configure_ventoy_options(driver, label, 1, "64 KiB", partition_style=profile.partition_style)
     app.confirm_write_image(driver)
-    app.skip_lay_flat_sheet(driver)
+    app.confirm_lay_flat_sheet(driver)
     app.wait_for_success(driver, timeout=240)
 
 
@@ -574,7 +574,7 @@ def clear_ventoy(driver, mode_tag, expected_result):
     assert "will be erased" in warning.get_attribute("text"), "Clear Ventoy must warn before erasing"
     wait_for_element(driver, f'//*[@resource-id="{mode_tag}"]', timeout=15).click()
     wait_for_element(driver, '//*[@resource-id="ventoyClearConfirmButton"]', timeout=15).click()
-    app.skip_lay_flat_sheet(driver)
+    app.confirm_lay_flat_sheet(driver)
     app.wait_for_success(driver, timeout=240)
     outcome = wait_for_element(driver, '//*[@resource-id="ventoyClearedDescription"]', timeout=15)
     assert expected_result in outcome.get_attribute("text")
@@ -687,7 +687,7 @@ def test_secure_boot_toggle_detection_and_preservation(driver, validation_drive,
         secure_boot=False,
     )
     app.confirm_write_image(driver)
-    app.skip_lay_flat_sheet(driver)
+    app.confirm_lay_flat_sheet(driver)
     app.wait_for_success(driver, timeout=240)
     drive.detach()
     report["toggle_enabled"] = True

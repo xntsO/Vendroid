@@ -1,9 +1,6 @@
 import os
 
 from appium.webdriver import Remote
-from selenium.common import (
-    TimeoutException,
-)
 from selenium.webdriver.support.ui import WebDriverWait
 
 from vendroid.utils import get_wait, wait_for_element
@@ -30,7 +27,7 @@ def _bliss_wait_button(driver: Remote):
             and label in ("Launcher3 isn't responding", "System UI isn't responding")
             and button.get_attribute("resource-id") == "android:id/aerr_wait"
             and button.get_attribute("text") == "Wait" and button.is_displayed() and button.is_enabled()):
-        print(f'::warning::Bliss reported "{label}". Selecting Wait once within the original USB scan timeout.')
+        print(f'::warning::Bliss reported "{label}". Selecting Wait once within the original USB test timeout.')
         return button
     return None
 
@@ -271,15 +268,25 @@ def confirm_write_image(driver: Remote):
     write_image_btn.click()
 
 
-def skip_lay_flat_sheet(driver: Remote):
-    try:
-        lay_flat_skip_btn = wait_for_element(driver, '//android.widget.TextView[@resource-id="layFlatSkipButton"]')
-    except TimeoutException:
-        return
-    # Outside the try: a missing explanation must fail here, not be skipped as "no sheet".
-    explanation = wait_for_element(driver, '//*[@resource-id="layFlatExplanation"]')
-    assert "disconnect the drive" in explanation.get_attribute("text"), "Lay-flat sheet must say why"
-    lay_flat_skip_btn.click()
+def confirm_lay_flat_sheet(driver: Remote):
+    """The Bliss guest has no gravity sensor. Every write requires an explicit Continue."""
+    find = _scan_lookup(driver)
+
+    def ready(_):
+        controls = find(
+            '//android.widget.TextView[@resource-id="layFlatExplanation" or @resource-id="layFlatSkipButton"]'
+        )
+        if len(controls) != 2:
+            return False
+        visible = {row.get_attribute("resource-id"): row for row in controls if row.is_displayed()}
+        explanation, button = visible.get("layFlatExplanation"), visible.get("layFlatSkipButton")
+        if not explanation or not button or not button.is_enabled():
+            return False
+        assert "disconnect the drive" in explanation.get_attribute("text"), "Lay-flat sheet must say why"
+        return button
+
+    # Never retry a click that might have started a write.
+    get_wait(driver, 15).until(ready, message="Missing lay-flat explanation or Continue button").click()
 
 
 SUCCESS_POLL_SECONDS = 2.0

@@ -66,7 +66,7 @@ class WriteTimingTest(unittest.TestCase):
 
         driver, recording = Mock(), Mock()
         with (patch.object(test_qemu, "monotonic", side_effect=[10, 21.1234]),
-              patch.object(actions, "skip_lay_flat_sheet") as prompt,
+              patch.object(actions, "confirm_lay_flat_sheet") as prompt,
               patch.object(actions, "wait_for_success") as success):
             self.assertEqual(test_qemu.wait_for_write(driver, recording), 11.123)
         prompt.assert_called_once_with(driver)
@@ -78,7 +78,7 @@ class WriteTimingTest(unittest.TestCase):
 
         button = Mock()
         with (patch.object(test_qemu, "wait_for_element", return_value=button),
-              patch.object(actions, "skip_lay_flat_sheet"),
+              patch.object(actions, "confirm_lay_flat_sheet"),
               patch.object(actions, "wait_for_success", side_effect=TimeoutException("write stalled")),
               self.assertRaisesRegex(TimeoutException, "write stalled")):
             test_qemu.complete_operation(Mock(), "Repair")
@@ -296,11 +296,48 @@ class BlissScanDialogTest(unittest.TestCase):
         self.button = _fake_element(resource_id="android:id/aerr_wait", text="Wait")
         self.title = _fake_element(resource_id="android:id/alertTitle", text="Launcher3 isn't responding")
 
-    def poll(self, condition):
+    def poll(self, condition, message="Scan still blocked"):
         for _ in range(4):
             if result := condition(self.driver):
                 return result
-        raise TimeoutException("Scan still blocked")
+        raise TimeoutException(message)
+
+    def test_late_lay_flat_prompt_must_be_acknowledged_before_waiting_for_success(self):
+        from tests import test_qemu
+
+        reason = _fake_element(resource_id="layFlatExplanation", text="Moving it can disconnect the drive")
+        button = _fake_element(resource_id="layFlatSkipButton")
+        self.driver.find_elements.side_effect = [[], [], [button], [reason, button]]
+        with patch.object(actions, "wait_for_success") as success:
+            success.side_effect = lambda *args, **kwargs: button.click.assert_called_once()
+            test_qemu.wait_for_write(self.driver)
+        success.assert_called_once_with(self.driver, timeout=240)
+        self.wait.assert_called_once_with(self.driver, 15)
+        button.click.assert_called_once_with()
+
+    def test_missing_or_wrong_lay_flat_reason_never_starts_a_write_or_a_four_minute_wait(self):
+        from tests import test_qemu
+
+        button = _fake_element(resource_id="layFlatSkipButton")
+        reason = _fake_element(resource_id="layFlatExplanation", text="Continue")
+        with patch.object(actions, "wait_for_success") as success:
+            self.driver.find_elements.return_value = [button]
+            with self.assertRaisesRegex(TimeoutException, "Missing lay-flat"):
+                test_qemu.wait_for_write(self.driver)
+            self.driver.find_elements.return_value = [reason, button]
+            with self.assertRaisesRegex(AssertionError, "must say why"):
+                test_qemu.wait_for_write(self.driver)
+            success.assert_not_called()
+        button.click.assert_not_called()
+
+    def test_lost_continue_response_never_replays_the_write(self):
+        reason = _fake_element(resource_id="layFlatExplanation", text="Moving it can disconnect the drive")
+        button = _fake_element(resource_id="layFlatSkipButton")
+        self.driver.find_elements.return_value = [button, reason]
+        button.click.side_effect = StaleElementReferenceException("Lost response")
+        with self.assertRaises(StaleElementReferenceException):
+            actions.confirm_lay_flat_sheet(self.driver)
+        button.click.assert_called_once_with()
 
     def test_launcher_blocks_a_rescan_until_wait_then_install_is_tapped_once(self):
         install = Mock()
