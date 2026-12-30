@@ -58,6 +58,7 @@ class BootQueue:
         self.image = image
         self.evidence = evidence
         self.pending = {}
+        self.passed_probes: dict[str, str] = {}
         self.cancel = threading.Event()
         self.collected = False
 
@@ -107,9 +108,15 @@ class BootQueue:
             try:
                 if self.cancel.is_set():
                     raise RuntimeError("Earlier firmware validation failed")
+                # Only the single boot worker touches this history. The Linux
+                # copy changes after hashing, so never compare it with a probe.
+                if linux_iso is None and copy_hash in self.passed_probes:
+                    checkpoint["previous_probe_pass"] = self.passed_probes[copy_hash]
                 report = verify(clone, self.evidence / directory, checkpoint=checkpoint, cancel=self.cancel)
                 if report.get("passed") is not True:
                     raise RuntimeError(f"Firmware failed at {name}")
+                if linux_iso is None:
+                    self.passed_probes.setdefault(copy_hash, name)
                 return report
             except BaseException:
                 self.cancel.set()

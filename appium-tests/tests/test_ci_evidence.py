@@ -12,6 +12,7 @@ from vendroid.ci_evidence import (
     XHCI_ONLY_TESTS,
     check_vm_evidence,
 )
+from vendroid.firmware_validation import FirmwareBootError
 from vendroid.validation_profiles import LARGE_DRIVE_BYTES, PROFILES
 
 
@@ -425,6 +426,58 @@ class VmEvidenceGateTest(unittest.TestCase):
                     self.check(directory)
                 self.assertIn("test_mirror_check_starts_without_age_entry", str(caught.exception))
                 self.assertIn("boom", str(caught.exception))
+
+    def test_teardown_failure_appears_before_pytest_count_mismatch(self):
+        # A deferred firmware check can fail after the last test has passed.
+        # Pytest counts the error separately but nests it under that testcase.
+        name = "test_mirror_check_starts_without_age_entry"
+        passed, _ = _default_cases("xhci")
+        del passed[name]
+        run = "/home/runner/work/vm-outputs/validation/boot-healthy-repair/firmware-1"
+        error = FirmwareBootError({
+            "checkpoint": {"name": "boot-after-healthy-repair", "previous_probe_pass": "boot-after-install"},
+            "report_path": f"{run}/report.json",
+            "modes": {
+                "bios": {"passed": False, "timed_out": True, "timeout_seconds": 180,
+                         "screenshot": f"{run}/bios/screen.ppm"},
+                "uefi": {"passed": True},
+            },
+        })
+        message = f"failed on teardown with &quot;vendroid.firmware_validation.FirmwareBootError: {error}&quot;"
+        xml = _junit_xml(passed, errors={name: message}).replace('tests="6"', 'tests="7"')
+        directory = self.make_dir()
+        (directory / "junit.xml").write_text(xml, encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.check(directory)
+        detail = str(caught.exception)
+        # The Actions summary truncates long diagnostics.
+        self.assertIn("boot-after-healthy-repair failed (BIOS timed out after 180s", detail[:280])
+        self.assertIn("bios/screen.ppm", detail[:280])
+        self.assertIn("Same image passed boot-after-install.", detail[:280])
+        self.assertNotIn("UEFI", detail)
+        self.assertLess(detail.index(error.report["report_path"]), detail.index("tests=7 does not match observed 6"))
+
+    def test_keeps_original_failure_when_teardown_also_fails(self):
+        # Pytest can emit separate testcases for a failure and its teardown,
+        # then two errors in one testcase when setup and teardown both fail.
+        first = f"test_large_sparse_drive_policy[{LARGE_DRIVE_BYTES}]"
+        last = "test_mirror_check_starts_without_age_entry"
+        xml = _junit_xml(
+            {"test_ventoy_lifecycle_and_firmware": 1.0},
+            failures={first: "socket hang up"},
+            errors={first: "USB attach timed out", last: "setup lost ADB"},
+        ).replace('errors="2"', 'errors="3"').replace(
+            "</testcase></testsuite>", '<error message="teardown lost ADB"/></testcase></testsuite>',
+        )
+        directory = self.make_dir()
+        (directory / "junit.xml").write_text(xml, encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.check(directory)
+        detail = str(caught.exception)
+        self.assertIn("socket hang up", detail[:280])
+        for message in ("USB attach timed out", "setup lost ADB", "teardown lost ADB",
+                        "Duplicate testcase", "Multiple outcome elements"):
+            self.assertIn(message, detail)
 
     def test_rejects_missing_required_tests_on_both_controllers(self):
         for controller in ("uhci", "xhci"):

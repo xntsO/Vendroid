@@ -80,8 +80,21 @@ class FirmwareBootError(AssertionError):
 
     def __init__(self, report: dict):
         self.report = report
-        failed = ", ".join(mode for mode, result in report["modes"].items() if not result["passed"])
-        super().__init__(f"Firmware boot validation failed ({failed}); see {report['report_path']}")
+        checkpoint = report.get("checkpoint") or {}
+        failed = []
+        for mode, result in report["modes"].items():
+            if result["passed"]:
+                continue
+            detail = mode.upper()
+            if result.get("timed_out"):
+                detail += f" timed out after {result['timeout_seconds']}s"
+            if result.get("screenshot"):
+                detail += f", see {mode}/screen.ppm"
+            failed.append(detail)
+        message = f"{checkpoint.get('name', 'Firmware boot')} failed ({', '.join(failed)})."
+        if earlier := checkpoint.get("previous_probe_pass"):
+            message += f" Same image passed {earlier}."
+        super().__init__(f"{message} Report at {report['report_path']}")
 
 
 def prepare_boot_files(mount_root: str | Path, probe_iso: str | Path) -> dict:

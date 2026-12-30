@@ -216,6 +216,7 @@ def check_junit_report(path: Path, controller: str) -> dict[str, float]:
     passed: dict[str, float] = {}
     skipped: set[str] = set()
     failed: list[str] = []
+    problems: list[str] = []
     seen: set[str] = set()
 
     for suite in suites:
@@ -239,7 +240,7 @@ def check_junit_report(path: Path, controller: str) -> dict[str, float]:
             if not classname or classname.strip() != classname:
                 raise ValueError(f"Missing or blank testcase classname for {name!r} in {path.name}")
             if name in seen:
-                raise ValueError(f"Duplicate testcase {name!r} in {path.name}")
+                problems.append(f"Duplicate testcase {name!r}")
             seen.add(name)
             duration = _parse_duration(child, f"testcase {name!r}")
 
@@ -250,31 +251,31 @@ def check_junit_report(path: Path, controller: str) -> dict[str, float]:
                 if grand.tag in _OUTCOME_ATTRS:
                     outcome_tags.append(grand)
             if len(outcome_tags) > 1:
-                raise ValueError(f"Multiple outcome elements in testcase {name!r}")
+                problems.append(f"Multiple outcome elements in testcase {name!r}")
 
             if not outcome_tags:
                 passed[name] = duration
-                continue
-
-            outcome = outcome_tags[0]
-            observed[_OUTCOME_ATTRS[outcome.tag]] += 1
-            if outcome.tag == "skipped":
-                skip_type = outcome.get("type")
-                if skip_type != "pytest.skip":
-                    raise ValueError(f"Expected skip type 'pytest.skip' for testcase {name!r}, got {skip_type!r}")
-                skipped.add(name)
-            else:
-                detail = outcome.get("message") or outcome.tag
-                failed.append(f"{name} ({outcome.tag}: {detail})")
+            for outcome in outcome_tags:
+                observed[_OUTCOME_ATTRS[outcome.tag]] += 1
+                if outcome.tag == "skipped":
+                    skip_type = outcome.get("type")
+                    if skip_type != "pytest.skip":
+                        problems.append(f"Expected skip type 'pytest.skip' for testcase {name!r}, got {skip_type!r}")
+                    skipped.add(name)
+                else:
+                    detail = outcome.get("message") or outcome.tag
+                    failed.append(f"{name} ({outcome.tag}: {detail})")
 
         for attr in _SUITE_COUNT_ATTRS:
             if observed[attr] != declared[attr]:
-                raise ValueError(
-                    f"{path.name} <testsuite> {attr}={declared[attr]} does not match observed {observed[attr]}"
-                )
+                problems.append(f"<testsuite> {attr}={declared[attr]} does not match observed {observed[attr]}")
 
+    # Pytest can count a teardown error separately from its testcase. Keep the
+    # actual error first so the short Actions summary still identifies it.
     if failed:
-        raise ValueError(f"{path.name} has failing tests: {', '.join(failed)}")
+        problems.insert(0, f"has failing tests: {', '.join(failed)}")
+    if problems:
+        raise ValueError(f"{path.name} " + ". ".join(problems))
     missing_passed = sorted(required_passed - passed.keys())
     if missing_passed:
         raise ValueError(f"{path.name} missing required passing tests for {controller}: {', '.join(missing_passed)}")
