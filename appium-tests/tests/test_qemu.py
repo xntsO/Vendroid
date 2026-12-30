@@ -159,7 +159,7 @@ def restart_and_scan(driver, drive=None):
     else:
         drive.attach(during_probe=restart)
     # A cold-start accessibility query can consume the helper's default 3 s timeout.
-    wait_for_element(driver, '//*[@resource-id="installVentoyCTA"]', timeout=15).click()
+    app.tap_install_ventoy(driver, timeout=15)
     app.select_first_usb_device_if_multiple(driver)
     app.grant_usb_permission(driver)
 

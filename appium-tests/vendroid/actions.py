@@ -1,3 +1,5 @@
+import os
+
 from appium.webdriver import Remote
 from selenium.common import (
     TimeoutException,
@@ -7,9 +9,51 @@ from selenium.webdriver.support.ui import WebDriverWait
 from vendroid.utils import get_wait, wait_for_element
 
 
-def tap_install_ventoy(driver: Remote):
-    btn = wait_for_element(driver, '//*[@resource-id="installVentoyCTA"]')
-    btn.click()
+_BLISS_ANR_CONTROLS = (
+    '//*[@package="android" and @resource-id="android:id/parentPanel"'
+    ' and .//*[@package="android" and @resource-id="android:id/alertTitle"]'
+    ' and .//*[@package="android" and @resource-id="android:id/aerr_wait"]'
+    ' and .//*[@package="android" and @resource-id="android:id/aerr_close"]]'
+    '//*[@package="android" and (@resource-id="android:id/alertTitle" or @resource-id="android:id/aerr_wait")]'
+)
+
+
+def _bliss_wait_button(driver: Remote):
+    # In runs 52654861557 and 52654865742 a gesture monitor timed out.
+    # The system alert stayed on top of the USB prompt or the home screen.
+    controls = driver.find_elements("xpath", _BLISS_ANR_CONTROLS)
+    if len(controls) != 2:
+        return None
+    title, button = controls
+    label = title.get_attribute("text")
+    if (title.get_attribute("resource-id") == "android:id/alertTitle" and title.is_displayed()
+            and label in ("Launcher3 isn't responding", "System UI isn't responding")
+            and button.get_attribute("resource-id") == "android:id/aerr_wait"
+            and button.get_attribute("text") == "Wait" and button.is_displayed() and button.is_enabled()):
+        print(f'::warning::Bliss reported "{label}". Selecting Wait once within the original USB scan timeout.')
+        return button
+    return None
+
+
+def _wait_for_scan_controls(driver: Remote, timeout: int, xpath: str, accept):
+    can_wait = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("VENDROID_TEST_USB_BUS") in ("xhci.0", "uhci.0")
+
+    def poll(current):
+        nonlocal can_wait
+        if elements := current.find_elements("xpath", xpath):
+            return accept(elements)
+        if can_wait and (button := _bliss_wait_button(current)):
+            # Consume the allowance before clicking, even if the element goes stale.
+            can_wait = False
+            button.click()
+        return False
+
+    return get_wait(driver, timeout).until(poll)
+
+
+def tap_install_ventoy(driver: Remote, timeout: int = 3):
+    button = _wait_for_scan_controls(driver, timeout, '//*[@resource-id="installVentoyCTA"]', lambda rows: rows[0])
+    button.click()
 
 
 def open_ventoy_advanced_options(driver: Remote):
@@ -165,7 +209,7 @@ def grant_usb_permission(driver: Remote):
     grant_btn.click()
 
     # A delayed system dialog must not be mistaken for an existing grant.
-    get_wait(driver, 15).until(_complete_usb_permission)
+    _wait_for_scan_controls(driver, 15, _USB_PERMISSION_STATE_XPATH, _complete_usb_permission)
 
 
 _POST_SCAN_CONTROL_TAGS = (
@@ -187,9 +231,9 @@ _USB_PERMISSION_STATE_XPATH = (
 )
 
 
-def _complete_usb_permission(driver: Remote) -> bool:
+def _complete_usb_permission(elements) -> bool:
     dialog_buttons = []
-    for element in driver.find_elements("xpath", _USB_PERMISSION_STATE_XPATH):
+    for element in elements:
         if not element.is_displayed():
             continue
         resource_id = element.get_attribute("resource-id")
