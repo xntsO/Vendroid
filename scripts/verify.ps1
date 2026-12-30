@@ -185,5 +185,19 @@ if ($Wait -and -not $found.summary) {
         if ($head -and $head -cne $sha) { Write-Warning "$Ref is now at $head. This result covers only $sha." }
     }
 }
-# The checks already fetched everything a passed run needs to show. gh run view takes several more seconds.
-if ($found.summary) { $found.summary } else { Invoke-GitHub @('run', 'view', $RunId, '--repo', $repository) }
+# A completed lookup already has its evidence. For a branch request that
+# returns immediately, fetch job progress without loading logs or annotations.
+# Keep the full view for an explicit run ID and after watching a new run.
+if ($found.summary) {
+    $found.summary
+} elseif (-not $Wait -and $sha) {
+    $progress = Get-Api "actions/runs/$RunId/jobs?per_page=100"
+    Write-Host "Job snapshot for run $RunId. Use -RunId $RunId -Wait for the final result."
+    if (-not $progress.jobs) { Write-Host 'GitHub has not listed any jobs yet.' }
+    foreach ($job in $progress.jobs) {
+        $state = if ($job.conclusion) { $job.conclusion } else { $job.status }
+        "  [$state] $($job.name)"
+    }
+} else {
+    Invoke-GitHub @('run', 'view', $RunId, '--repo', $repository)
+}

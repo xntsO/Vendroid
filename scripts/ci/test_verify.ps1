@@ -53,6 +53,7 @@ function gh {
             return ConvertTo-Json @{ workflow_runs = $visible } -Depth 5
         }
         'api */attempts/1/jobs[?]*' { return ConvertTo-Json @{ jobs = @($mock.jobs) } -Depth 5 }
+        'api */actions/runs/*/jobs[?]*' { return ConvertTo-Json @{ jobs = @($mock.progress) } -Depth 5 }
         'api */artifacts[?]*' { return ConvertTo-Json @{ artifacts = @($mock.artifacts) } -Depth 5 }
         'api */actions/runs/*' {
             $mock.statusReads++
@@ -85,6 +86,7 @@ function Invoke-Verify {
         head = $tested; headReads = 0; laterHead = $null; laterRuns = $null
         dispatchedHead = $tested; prefix = 'Build and test'
         runs = @(New-Run); final = New-Run
+        progress = @(@{ name = 'USB tests'; status = 'in_progress'; conclusion = $null })
         jobs = @(New-Job $gateJob) + $unsignedJobs
         artifacts = @($evidence | ForEach-Object { New-Artifact $_ })
     }
@@ -172,7 +174,8 @@ foreach ($name in $cases.Keys) {
     $result = Invoke-Verify -State $cases[$name]
     Assert-Case "starts a new run for $name" ($result.dispatches -eq 1 -and -not $result.error -and
         $result.output -match "Started run 900 for main at $tested" -and $result.output -cnotmatch '(Reusing|Following)' -and
-        $result.calls -notmatch 'signed_candidate' -and $result.calls -match 'run view 900 ') $result
+        $result.calls -notmatch 'signed_candidate|run view' -and
+        $result.calls -match 'actions/runs/900/jobs\?per_page=100') $result
 }
 
 # Work in progress is followed, then checked again when it finishes.
@@ -183,8 +186,19 @@ Assert-Case 'follows a running match' ($result.dispatches -eq 0 -and -not $resul
     $result.calls -match 'run watch 100 --repo xntsO/Vendroid --interval 10 --exit-status' -and
     $result.output -match "Run 100 passed '$gateJob'" -and $result.calls -notmatch 'run view') $result
 $result = Invoke-Verify -State $state
-Assert-Case 'shows the progress of an unfinished run' ($result.watches -eq 0 -and
-    $result.calls -match 'run view 100 ' -and $result.output -notmatch 'passed') $result
+Assert-Case 'shows job progress with one extra request' ($result.watches -eq 0 -and -not $result.error -and
+    @($result.calls -split "`n").Count -eq 3 -and $result.calls -match 'actions/runs/100/jobs\?per_page=100' -and
+    $result.output -match '\[in_progress\] USB tests' -and $result.output -notmatch 'passed') $result
+$result = Invoke-Verify -State ($state + @{ progress = @((New-Job 'Android' 'failure'), (New-Job 'Signing' 'skipped')) })
+Assert-Case 'shows finished job conclusions without claiming a result' ($result.dispatches -eq 0 -and
+    $result.output -match '\[failure\] Android' -and $result.output -match '\[skipped\] Signing' -and
+    $result.output -notmatch 'passed') $result
+$result = Invoke-Verify -State ($state + @{ progress = @() })
+Assert-Case 'does not dispatch if jobs have not appeared' ($result.dispatches -eq 0 -and
+    $result.output -match 'not listed any jobs' -and $result.output -match '-RunId 100 -Wait') $result
+$result = Invoke-Verify -State ($state + @{ fail = 'api */actions/runs/100/jobs[?]*' })
+Assert-Case 'progress failure cannot start another build' ($result.dispatches -eq 0 -and
+    $result.error -match 'GitHub CLI failed' -and $result.output -match 'Following unfinished run 100') $result
 foreach ($name in 'a null', 'an empty', 'no') {
     $new = New-Run ($queued + @{ id = 200; run_number = 2; created_at = '2026-12-29T11:00:00Z' })
     if ($name -eq 'an empty') { $new.run_started_at = '' }
@@ -235,11 +249,15 @@ Assert-Case 'does not wait on a topic branch' ($result.dispatches -eq 1 -and $re
 
 # Explicit choices.
 $result = Invoke-Verify -Parameters @{ Fresh = $true }
-Assert-Case '-Fresh ignores a usable run' ($result.dispatches -eq 1 -and $result.calls -notmatch '(?m)^api ') $result
+Assert-Case '-Fresh ignores a usable run' ($result.dispatches -eq 1 -and -not $result.error -and
+    $result.calls -notmatch 'git/ref|workflows/|run view' -and $result.calls -match 'actions/runs/900/jobs\?') $result
 $result = Invoke-Verify -Parameters @{ SignedCandidate = $true } -State @{ prefix = 'Signed candidate' }
 Assert-Case '-SignedCandidate always starts a signed run' ($result.dispatches -eq 1 -and -not $result.error -and
-    $result.calls -match 'signed_candidate=true' -and $result.calls -notmatch '(?m)^api ' -and
+    $result.calls -match 'signed_candidate=true' -and $result.calls -notmatch 'git/ref|workflows/|run view' -and
     $result.output -match 'Started run 900 ') $result
+$result = Invoke-Verify -Parameters @{ RunId = '123' }
+Assert-Case '-RunId still shows full job details on demand' ($result.calls -match '^run view 123 ' -and
+    $result.output -match 'run summary') $result
 $result = Invoke-Verify -Parameters @{ RunId = '123'; Wait = $true }
 Assert-Case '-RunId only follows that run' ($result.calls -match '^run watch 123 .*\nrun view 123 [^\n]*$') $result
 foreach ($name in 'Fresh', 'SignedCandidate') {

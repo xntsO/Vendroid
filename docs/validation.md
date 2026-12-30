@@ -14,7 +14,7 @@ For a pushed branch, sign into GitHub CLI and run the following from the checkou
 
 The default is `main`. Use `-Ref <pushed-branch>` to check a different remote branch. The script resolves its SHA, follows an unsigned run already testing that revision or reuses a completed first attempt. Reuse requires the evidence gate to have passed, both signing jobs to have been skipped and all 14 required artifacts to be unexpired. A later failure or cancellation prevents falling back to an older pass. PRs test a merge revision and never substitute for an exact branch check.
 
-With no usable result, the script dispatches a new validation. Lookup errors stop the command so an outage cannot cause unnecessary builds. Use `-Fresh` to force a new run, omit `-Wait` to return immediately or supply `-RunId 123456 -Wait` to follow an existing run. The printed commit identifies what was tested. Unpushed edits are excluded. No local build or physical USB operation occurs.
+With no usable result, the script dispatches a new validation. Lookup errors stop the command so an outage cannot cause unnecessary builds. Use `-Fresh` to force a new run. Omit `-Wait` to get a snapshot of current jobs, or supply `-RunId 123456 -Wait` to follow an existing run through completion. The snapshot can include unfinished jobs. Only the final result establishes a pass. The printed commit identifies what was tested. Unpushed edits are excluded. No local build or physical USB operation occurs.
 
 A signed GPT candidate always starts a fresh validation. Signing follows a successful gate.
 
