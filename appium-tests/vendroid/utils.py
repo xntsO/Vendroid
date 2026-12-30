@@ -13,6 +13,10 @@ from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.support.wait import WebDriverWait
 from typing import Any
 
+# One accessibility read can span a four-second Bliss render stall. This
+# bounds required controls without adding a sleep when the first poll works.
+CONTROL_TIMEOUT_SECONDS = 15
+
 
 def execute_script(driver: appium.webdriver.Remote, script: str, *args: Any) -> Any:
     return driver.execute_script(script, *args)
@@ -45,7 +49,7 @@ def capture_failure_screen(driver, evidence_dir, name):
 
 def get_wait(
     driver: appium.webdriver.Remote,
-    timeout: float = 3,
+    timeout: float = CONTROL_TIMEOUT_SECONDS,
     *,
     poll_frequency: float = 0.5,
 ) -> WebDriverWait:
@@ -68,7 +72,7 @@ def get_wait(
 def wait_for_element(
     driver: appium.webdriver.Remote,
     xpath: str,
-    timeout: float = 3,
+    timeout: float = CONTROL_TIMEOUT_SECONDS,
     *,
     poll_frequency: float = 0.5,
 ) -> appium.webdriver.WebElement:
