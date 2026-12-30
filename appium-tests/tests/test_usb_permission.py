@@ -59,31 +59,6 @@ class AndroidSessionTest(unittest.TestCase):
                 self.assertEqual(attempts, start.call_count)
 
 
-class WriteTimingTest(unittest.TestCase):
-    def test_times_the_existing_write_including_the_optional_service_capture(self):
-        from tests import test_qemu
-
-        driver, recording = Mock(), Mock()
-        with (patch.object(test_qemu, "monotonic", side_effect=[10, 21.1234]),
-              patch.object(actions, "skip_lay_flat_sheet") as prompt,
-              patch.object(actions, "wait_for_success") as success):
-            self.assertEqual(test_qemu.wait_for_write(driver, recording), 11.123)
-        prompt.assert_called_once_with(driver)
-        recording.capture_active_service.assert_called_once_with()
-        success.assert_called_once_with(driver, timeout=240)
-
-    def test_failed_write_never_returns_a_timing_or_repeats_the_action(self):
-        from tests import test_qemu
-
-        button = Mock()
-        with (patch.object(test_qemu, "wait_for_element", return_value=button),
-              patch.object(actions, "skip_lay_flat_sheet"),
-              patch.object(actions, "wait_for_success", side_effect=TimeoutException("write stalled")),
-              self.assertRaisesRegex(TimeoutException, "write stalled")):
-            test_qemu.complete_operation(Mock(), "Repair")
-        button.click.assert_called_once_with()
-
-
 class GuestUsbAttachmentTest(unittest.TestCase):
     added = (b"1008 1447 D UsbHostManager: Added device UsbDevice[mName=/dev/bus/usb/004/015,"
              b"mVendorId=18164,mProductName=QEMU USB HARDDRIVE,mVersion=0.00]\n")

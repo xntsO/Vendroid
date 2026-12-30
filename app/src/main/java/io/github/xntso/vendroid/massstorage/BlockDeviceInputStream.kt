@@ -2,7 +2,6 @@ package io.github.xntso.vendroid.massstorage
 
 import android.util.Log
 import io.github.xntso.vendroid.utils.AsyncInputStream
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "BlockDeviceInputStream"
@@ -115,10 +115,10 @@ class BlockDeviceInputStream(
      */
     private val mInFlightBlockNumber: AtomicLong = AtomicLong(-1)
 
-    // Serialize worker creation with close. Only a drained channel whose producer
-    // reached EOF can be replaced, so a new read cannot overlap a native transfer.
-    private val workerLock = Any()
-    private var closed = false
+    /**
+     * Whether the worker thread is running.
+     */
+    private val mIoThreadRunning: AtomicBoolean = AtomicBoolean(false)
 
     /**
      * The coroutine running the I/O thread, so [closeAsync] can wait for it to fully terminate
@@ -131,26 +131,16 @@ class BlockDeviceInputStream(
      * returned data may not necessarily *start* at the wanted block, but it will contain it.
      *
      * @param wantedBlockNumber The block number to wait for.
+     * @param timeoutMillis The timeout in milliseconds.
      * @return The starting block number and the data buffer.
      */
     private suspend fun waitAndGetBuffer(
         wantedBlockNumber: Long,
     ): Pair<Long, ByteBuffer> {
-        if (!::mBlockChannel.isInitialized) startIoThread(wantedBlockNumber)
-        var restarted = false
+        if (!::mBlockChannel.isInitialized) throw IllegalStateException("Channel not initialized")
+
         while (true) {
-            val channel = mBlockChannel
-            val result = channel.receiveCatching()
-            if (result.isClosed) {
-                result.exceptionOrNull()?.let { throw it }
-                // A seek can arrive after the worker has decided to stop. The
-                // requested block was neither buffered nor delivered in flight.
-                if (restarted) throw IOException("Device ended before block $wantedBlockNumber")
-                startIoThread(wantedBlockNumber, channel)
-                restarted = true
-                continue
-            }
-            val (blockNumber, buffer) = result.getOrThrow()
+            val (blockNumber, buffer) = mBlockChannel.receive()
             if (wantedBlockNumber in blockNumber until blockNumber + bufferBlocks)
                 return Pair(blockNumber, buffer)
         }
@@ -182,19 +172,43 @@ class BlockDeviceInputStream(
         }
     }
 
-    private fun startIoThread(
-        wantedBlock: Long,
-        previous: Channel<Pair<Long, ByteBuffer>>? = null,
-    ) = synchronized(workerLock) {
-        if (closed) throw ClosedReceiveChannelException("Stream closed")
-        if (::mBlockChannel.isInitialized && mBlockChannel !== previous) return@synchronized
+    /**
+     * Makes sure the I/O thread is running, starting it if necessary. It is guaranteed that only
+     * one instance of the I/O thread is running at any given time (if this isn't true, it's a bug).
+     */
+    private suspend fun ensureIoThread() {
+        if (mIoThreadRunning.get()) return
 
-        mReadNextBlockNumber.set(wantedBlock)
-        val channel = Channel<Pair<Long, ByteBuffer>>(prefetchBuffers)
-        mBlockChannel = channel
+        val rendezvous = Channel<Unit>()
+
         mIoThreadJob = coroutineScope.launch(Dispatchers.IO) {
             Thread.currentThread().name = "BlockDeviceInputStream I/O thread"
+
             try {
+                if (!mIoThreadRunning.compareAndSet(false, true)) {
+                    rendezvous.send(Unit)
+                    return@launch
+                }
+
+                if (!::mBlockChannel.isInitialized) {
+                    mBlockChannel = Channel(prefetchBuffers)
+                } else {
+                    // Consume any exceptions from the previous channel
+                    val oldChannel = mBlockChannel
+                    mBlockChannel = Channel(prefetchBuffers)
+
+                    oldChannel.close()
+                    try {
+                        while (true) {
+                            oldChannel.receive()
+                        }
+                    } catch (_: ClosedReceiveChannelException) {
+                        // Ignore
+                    }
+                }
+
+                rendezvous.send(Unit)
+
                 traceIo("start")
 
                 while (true) {
@@ -212,14 +226,11 @@ class BlockDeviceInputStream(
                         )
                         blockDev.read(blockNumber, buffer)
                         buffer.flip()
-                        mInFlightBlockNumber.set(-1)
-                        channel.send(Pair(blockNumber, buffer))
+                        mBlockChannel.send(Pair(blockNumber, buffer))
 
                     } catch (_: ClosedSendChannelException) {
                         // Channel closed, stop
                         break
-                    } catch (e: CancellationException) {
-                        throw e
                     } catch (e: Exception) {
                         Log.e(
                             TAG,
@@ -232,16 +243,16 @@ class BlockDeviceInputStream(
                     }
                 }
             } catch (e: Exception) {
-                channel.close(e)
-            } finally {
-                mInFlightBlockNumber.set(-1)
-                traceIo("end")
+                mBlockChannel.close(e)
             }
-        }.also { worker ->
-            // Deliver all queued buffers even at EOF. Wake a receiver on every
-            // exit, including cancellation before the coroutine body starts.
-            worker.invokeOnCompletion { cause -> channel.close(cause) }
+
+            traceIo("end")
+
+            mInFlightBlockNumber.set(-1)
+            mIoThreadRunning.set(false)
         }
+
+        rendezvous.receive()
     }
 
     private fun isInFlight(blockNumber: Long): Boolean {
@@ -293,6 +304,7 @@ class BlockDeviceInputStream(
             } else {
                 traceIo("request $newBlockOffset not prefetched, in flight")
             }
+            ensureIoThread()
             blockResult = waitAndGetBuffer(newBlockOffset)
         } else {
             traceIo("request $newBlockOffset prefetched")
@@ -435,17 +447,13 @@ class BlockDeviceInputStream(
     override suspend fun closeAsync() {
         // The IO thread (and thus the channel) is only started on first read; nothing
         // to close if it never ran (e.g. a 0-byte/unreadable source).
-        val (channel, worker) = synchronized(workerLock) {
-            closed = true
-            if (!::mBlockChannel.isInitialized) return
-            mBlockChannel to mIoThreadJob
-        }
+        if (!::mBlockChannel.isInitialized) return
         setPosition(sizeBytes) // Move to EOF
-        channel.close()
+        mBlockChannel.close()
 
         try {
             while (true) {
-                channel.receive()
+                mBlockChannel.receive()
             }
         } catch (e: ClosedReceiveChannelException) {
             // Ignore
@@ -454,7 +462,7 @@ class BlockDeviceInputStream(
         // Wait for the I/O worker to fully terminate so no native block-device read is still in
         // flight when the caller moves on: the underlying libusb handle is not safe against
         // concurrent transfers and would crash natively.
-        withTimeoutOrNull(IO_THREAD_JOIN_TIMEOUT_MS) { worker?.join() }
+        withTimeoutOrNull(IO_THREAD_JOIN_TIMEOUT_MS) { mIoThreadJob?.join() }
             ?: Log.w(TAG, "I/O worker did not terminate before close")
     }
 

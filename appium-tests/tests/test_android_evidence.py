@@ -30,7 +30,7 @@ class AndroidEvidenceTest(unittest.TestCase):
 
     def test_unit_tests_match_an_exact_inventory_and_all_pass(self):
         self.write_results(SUITE)
-        self.assertEqual((1, []), check_unit_tests(self.root))
+        self.assertEqual(1, check_unit_tests(self.root))
         self.write_results(SUITE.replace('name="test"', 'name="test2"'))
         (self.root / "TEST-Extra.xml").write_text(SUITE)
         with self.assertRaisesRegex(ValueError, "Missing or changed"):
@@ -56,21 +56,10 @@ class AndroidEvidenceTest(unittest.TestCase):
         manifest = self.root / "SHA256SUMS"
         for order in (lines, lines[::-1], lines[1:] + lines[:1]):
             manifest.write_text("".join(order))
-            self.assertEqual(3, check_unit_tests(self.root).count)
+            self.assertEqual(3, check_unit_tests(self.root))
         manifest.write_text("".join(lines + [lines[0]]))
         with self.assertRaisesRegex(ValueError, "Missing or changed"):
             check_unit_tests(self.root)
-
-    def test_slowest_cases_use_numeric_times_and_keep_all_cases_in_the_total(self):
-        times = ["2", "12.3", "0.05", "9", "8", "0", "1", "-1", "NaN", "inf", "bad"]
-        cases = "".join(f'<testcase classname="pkg.Read" name="case{i}" time="{time}" />'
-                        for i, time in enumerate(times))
-        self.write_results(f'<testsuite tests="{len(times)}" failures="0" errors="0" skipped="0">'
-                           f'{cases}</testsuite>')
-        result = check_unit_tests(self.root)
-        self.assertEqual(len(times), result.count)
-        self.assertEqual([(12.3, "Read.case1"), (9, "Read.case3"), (8, "Read.case4"),
-                          (2, "Read.case0"), (1, "Read.case6")], result.slowest)
 
     def test_rejects_incomplete_failed_or_skipped_suites(self):
         for text in ("<testsuite/>", "<broken", SUITE.replace('tests="1"', 'tests="0"'),

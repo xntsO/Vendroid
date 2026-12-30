@@ -2,10 +2,8 @@
 
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
-from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 from vendroid.ci_evidence import check_commit_file
@@ -15,12 +13,7 @@ VARIANTS = {"stable": "optimized", "preview": "preview", "gpt-candidate": "gptCa
 SOURCE_LOCK = Path(__file__).resolve().parents[2] / "scripts/native/source-lock.json"
 
 
-class UnitTestResults(NamedTuple):
-    count: int
-    slowest: list[tuple[float, str]]
-
-
-def check_unit_tests(directory: Path) -> UnitTestResults:
+def check_unit_tests(directory: Path) -> int:
     """Require every archived suite, including those with no failing test cases."""
     reports = list(directory.glob("TEST-*.xml"))
     index = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
@@ -28,7 +21,6 @@ def check_unit_tests(directory: Path) -> UnitTestResults:
     if not reports or sorted(index) != sorted(actual):
         raise ValueError("Missing or changed Gradle test results")
     total = 0
-    timings = []
     for path in reports:
         suite = ET.parse(path).getroot()
         cases = suite.findall("testcase")
@@ -38,16 +30,7 @@ def check_unit_tests(directory: Path) -> UnitTestResults:
                 or any(not case.get("name") or not case.get("classname") for case in cases)):
             raise ValueError(f"Failed, skipped or incomplete unit tests in {path.name}")
         total += len(cases)
-        for case in cases:
-            # Timing is optional. Missing or malformed times cannot change a test result.
-            try:
-                seconds = float(case.get("time", ""))
-            except ValueError:
-                continue
-            if math.isfinite(seconds) and seconds >= 0:
-                owner = case.get("classname").rsplit(".", 1)[-1]
-                timings.append((seconds, f"{owner}.{case.get('name')}"))
-    return UnitTestResults(total, sorted(timings, reverse=True)[:5])
+    return total
 
 
 def check_lint(path: Path) -> int:

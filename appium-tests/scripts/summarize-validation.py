@@ -343,7 +343,7 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
     unit_tests = review("Unit tests", check_unit_tests, debug / "test-results/testFossDebugUnitTest")
     warnings = review("Lint", check_lint, debug / "reports/lint-results-fossDebug.xml")
     if unit_tests is not None:
-        rows.append(f"- {unit_tests.count} unit tests passed, none skipped.")
+        rows.append(f"- {unit_tests} unit tests passed, none skipped.")
     if warnings is not None:
         rows.append(f"- Lint passed with {warnings} warnings.")
     apk_args = {"commit": commit, "ventoy_version": ventoy_version}
@@ -367,11 +367,6 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
                 lifecycle = timings["test_ventoy_lifecycle_and_firmware"]
                 rows.append(f"| {channel} | {bus} | {len(timings)} | {lifecycle:.1f}s | "
                             f"{sum(timings.values()) - lifecycle:.1f}s | <code>{digest[:12]}</code> |")
-    if unit_tests and unit_tests.slowest:
-        rows.extend(["", "### Slowest Android unit tests", ""])
-        for seconds, name in unit_tests.slowest:
-            safe_name = escape(" ".join(name.split())[:180])
-            rows.append(f"- {seconds:.2f}s · <code>{safe_name}</code>")
     if replacements:
         rows.extend(["", "### Replaced guests", "", *replacements])
     if failures:

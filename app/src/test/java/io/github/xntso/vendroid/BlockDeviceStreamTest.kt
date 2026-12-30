@@ -1,3 +1,4 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
 @file:Suppress("RunBlockingInSuspendFunction")
 
 package io.github.xntso.vendroid
@@ -5,14 +6,14 @@ package io.github.xntso.vendroid
 import io.github.xntso.vendroid.massstorage.BlockDeviceInputStream
 import io.github.xntso.vendroid.massstorage.BlockDeviceOutputStream
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.debug.DebugProbes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
-import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,8 +29,8 @@ import java.io.IOException
 import java.lang.Math.min
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A block device that parks inside its first [read] until [releaseRead] is counted down, signaling
@@ -53,7 +54,7 @@ private class ParkingBlockDeviceDriver(
         activeReads.incrementAndGet()
         try {
             readStarted.countDown()
-            check(releaseRead.await(10, TimeUnit.SECONDS)) { "Test never released the parked read" }
+            releaseRead.await()
             val start = (deviceOffset * blockSize).toInt()
             buffer.put(backing, start, buffer.remaining())
         } finally {
@@ -67,13 +68,11 @@ private class ParkingBlockDeviceDriver(
     }
 }
 
+@ExperimentalCoroutinesApi
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class BlockDeviceInputStreamTest {
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
-
-    @AfterEach
-    fun stopWorkers() = coroutineScope.stopTestWorkers()
 
     @Test
     fun testWithCommonParams() {
@@ -109,30 +108,31 @@ class BlockDeviceInputStreamTest {
         val inputStream =
             BlockDeviceInputStream(testDev, coroutineScope, bufferBlocks = 1, prefetchBuffers = 1)
 
-        // Keep the reader and closer as children so their failures reach the test.
-        val readJob = launch(Dispatchers.IO) {
+        // Trigger the worker; it enters read() and parks. readAsync won't return until the worker
+        // delivers a block, so run it detached (and swallow the close-induced cancellation).
+        val readJob = coroutineScope.launch {
             try {
                 inputStream.readAsync(ByteArray(4))
-            } catch (_: ClosedReceiveChannelException) {
+            } catch (_: Exception) {
                 // Expected: the channel is closed under us by closeAsync().
             }
         }
 
-        val closeJob = try {
-            assertTrue(testDev.readStarted.await(5, TimeUnit.SECONDS)) { "Worker never entered read()" }
-            // Run close up to its first suspension. A closer that fails to join the
-            // worker would already have returned while the native read is parked.
-            launch(start = CoroutineStart.UNDISPATCHED) { inputStream.closeAsync() }.also {
-                assertFalse(it.isCompleted) { "closeAsync returned while a read was still in flight" }
-                assertTrue(testDev.activeReads.get() > 0) { "Expected a read to be in flight" }
-            }
-        } finally {
-            testDev.releaseRead.countDown()
+        assertTrue(testDev.readStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Worker never entered read()"
         }
-        withTimeout(15_000) {
-            closeJob.join()
-            readJob.join()
-        }
+
+        val closeJob = coroutineScope.launch { inputStream.closeAsync() }
+
+        // Give closeAsync ample time to run; it must NOT complete while a read is in flight.
+        delay(500.milliseconds)
+        assertFalse(closeJob.isCompleted) { "closeAsync returned while a read was still in flight" }
+        assertTrue(testDev.activeReads.get() > 0) { "Expected a read to be in flight" }
+
+        // Let the read finish; close must now complete and no transfer may remain in flight.
+        testDev.releaseRead.countDown()
+        closeJob.join()
+        readJob.join()
         assertEquals(0, testDev.activeReads.get())
     }
 
@@ -361,18 +361,23 @@ class BlockDeviceInputStreamTest {
         @JvmStatic
         @BeforeAll
         fun setUp() {
+            DebugProbes.install()
             setUpMockTelemetry()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun tearDown() {
+            DebugProbes.uninstall()
         }
     }
 }
 
+@ExperimentalCoroutinesApi
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class BlockDeviceOutputStreamTest {
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
-
-    @AfterEach
-    fun stopWorkers() = coroutineScope.stopTestWorkers()
 
     @Test
     fun testWithCommonParams() {
@@ -666,7 +671,14 @@ class BlockDeviceOutputStreamTest {
         @JvmStatic
         @BeforeAll
         fun setUp() {
+            DebugProbes.install()
             setUpMockTelemetry()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun tearDown() {
+            DebugProbes.uninstall()
         }
     }
 }

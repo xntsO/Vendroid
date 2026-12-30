@@ -6,7 +6,6 @@ import hashlib
 import json
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from time import monotonic
 
 import appium.webdriver
 import pytest
@@ -170,20 +169,11 @@ def assert_detected_version(driver, version):
                      f'contains(@text,"has Ventoy {version},")]', timeout=30)
 
 
-def wait_for_write(driver, recording=None):
-    """Measure time after the confirmation tap until Android shows success, including UI prompts."""
-    started = monotonic()
-    app.skip_lay_flat_sheet(driver)
-    if recording is not None:
-        recording.capture_active_service()
-    app.wait_for_success(driver, timeout=240)
-    return round(monotonic() - started, 3)
-
-
 def complete_operation(driver, action):
     wait_for_element(driver, f'//*[@text="{action}"]', timeout=30)
     wait_for_element(driver, '//*[@resource-id="writeImageButton"]', timeout=30).click()
-    return wait_for_write(driver)
+    app.skip_lay_flat_sheet(driver)
+    app.wait_for_success(driver, timeout=240)
 
 
 def file_digest(path):
@@ -233,8 +223,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     style = profile.layout
     evidence.mkdir(parents=True, exist_ok=True)
     identity = {**validation_identity(driver, profile), "layout": style, "usb_bus": drive.bus}
-    write_seconds = {}
-    report = {**identity, "checkpoints": [], "write_seconds": write_seconds, "passed": False}
+    report = {**identity, "checkpoints": [], "passed": False}
     report_path = evidence / "lifecycle.json"
 
     def record(name, details=None):
@@ -290,7 +279,9 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
         driver.save_screenshot(str(evidence / "install-confirmation.png"))
         recording.mark("write-confirmation")
         app.confirm_write_image(driver)
-        write_seconds["install"] = wait_for_write(driver, recording)
+        app.skip_lay_flat_sheet(driver)
+        recording.capture_active_service()
+        app.wait_for_success(driver, timeout=240)
         recording.installed()
     drive.detach()
     baseline = inspect_image(drive.path, style)
@@ -329,7 +320,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     sb_status = wait_for_element(driver, '//*[@resource-id="ventoySecureBootStatus"]', timeout=15)
     assert sb_status.get_attribute("text") == "Secure Boot: Enabled"
     record("idle-usb-reconnect-and-version-detection")
-    write_seconds["healthy-repair"] = complete_operation(driver, "Repair")
+    complete_operation(driver, "Repair")
     drive.detach()
     verify_preserved("healthy-repair")
     boots.submit("boot-after-healthy-repair", "boot-healthy-repair")
@@ -339,7 +330,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
             damage_gpt_header(drive.path, damaged_copy)
             restart_and_scan(driver, drive)
             assert_detected_version(driver, os.environ["VENTOY_VERSION"])
-            write_seconds[f"{damaged_copy}-gpt-repair"] = complete_operation(driver, "Repair")
+            complete_operation(driver, "Repair")
             drive.detach()
             verify_preserved(f"{damaged_copy}-gpt-repair")
             boots.submit(f"boot-after-{damaged_copy}-gpt-repair", f"boot-{damaged_copy}-repair")
@@ -348,7 +339,7 @@ def _verify_lifecycle(driver, drive, evidence: Path, boots: BootQueue):
     seed_payload(drive.path, fixtures / "ventoy-1.1.15-linux.tar.gz", style)
     restart_and_scan(driver, drive)
     assert_detected_version(driver, "1.1.15")
-    write_seconds["update"] = complete_operation(driver, "Update")
+    complete_operation(driver, "Update")
     drive.detach()
     verify_preserved("old-to-bundled-update")
     restart_and_scan(driver, drive)

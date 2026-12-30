@@ -15,7 +15,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 summary = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(summary)
-from vendroid.android_evidence import UnitTestResults
 from vendroid.validation_profiles import configured_profile
 
 COMMIT = "a" * 40
@@ -216,8 +215,7 @@ class ValidationSummaryTest(unittest.TestCase):
 
     def test_summary_checks_both_installations_against_the_verified_hash_for_each_variant(self):
         hashes = {variant: str(i) * 64 for i, variant in enumerate(["debug", "optimized", "preview", "gptCandidate"])}
-        units = UnitTestResults(295, [(12.3456, "Reader.test\n<br>")])
-        with (mock.patch.object(summary, "check_unit_tests", return_value=units),
+        with (mock.patch.object(summary, "check_unit_tests", return_value=295),
               mock.patch.object(summary, "check_lint", return_value=0),
               mock.patch.object(summary, "check_apk_reports", side_effect=lambda _, variant, **kw: hashes[variant]),
               mock.patch.object(summary, "check_vm_evidence") as vm):
@@ -226,7 +224,6 @@ class ValidationSummaryTest(unittest.TestCase):
             text, passed = summary.summarize_ci(self.root, **args)
             self.assertTrue(passed)
             self.assertIn("295 unit tests passed", text)
-            self.assertIn("12.35s · <code>Reader.test &lt;br&gt;</code>", text)
             self.assertEqual(vm.call_count, 6)
             for channel, variant in summary.VARIANTS.items():
                 for bus in ("uhci", "xhci"):

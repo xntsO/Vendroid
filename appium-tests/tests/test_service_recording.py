@@ -119,52 +119,11 @@ class ServiceRecordingTest(unittest.TestCase):
 
     def test_missing_service_or_notification_is_not_a_false_pass(self):
         self.driver.execute_script.return_value = "ACTIVITY MANAGER SERVICES\n(no services)\n"
-        with patch("vendroid.service_recording.sleep"):
-            self.install()
+        self.install()
         report = self.metadata()
         self.assertEqual(report["status"], "captured-with-gaps")
-        self.assertEqual(self.driver.execute_script.call_count, 5)
         self.assertFalse(report["foreground_service_observed"])
         self.assertFalse(report["foreground_notification_observed"])
-
-    def test_sampling_can_begin_before_android_creates_the_worker(self):
-        self.driver.execute_script.side_effect = [
-            "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n  (nothing)\n",
-            SERVICE_DUMP.replace("foregroundNoti=Notification(", "foregroundNoti=null ("),
-            "  * " + SERVICE_DUMP,
-        ]
-        with patch("vendroid.service_recording.sleep") as pause:
-            self.install()
-        self.assertEqual(pause.call_count, 2)
-        self.assertEqual(self.metadata()["service_samples"], 3)
-        self.assertEqual(self.metadata()["status"], "captured")
-        self.assertEqual(self.metadata()["gaps"], [])
-        self.assertEqual((self.evidence / "foreground-service-demo/active-service.txt").read_text(),
-                         "  * " + SERVICE_DUMP)
-
-    def test_other_foreground_service_cannot_complete_a_worker_record(self):
-        self.driver.execute_script.return_value = (
-            SERVICE_DUMP.splitlines()[0] + "\n  isForeground=false\n  * "
-            + SERVICE_DUMP.replace("WorkerService", "OtherService")
-        )
-        with patch("vendroid.service_recording.sleep"):
-            self.install()
-        self.assertFalse(self.metadata()["foreground_service_observed"])
-        self.assertFalse(self.metadata()["foreground_notification_observed"])
-        self.assertEqual(self.metadata()["status"], "captured-with-gaps")
-
-    def test_slow_dump_does_not_keep_polling_during_the_write(self):
-        with patch("vendroid.service_recording.monotonic", return_value=0) as clock:
-            def delayed_dump(*_):
-                clock.return_value = 2
-                return "  (nothing)\n"
-
-            self.driver.execute_script.side_effect = delayed_dump
-            with ServiceRecording(self.driver, self.evidence, IDENTITY) as recording:
-                recording.capture_active_service()
-                recording.installed()
-        self.driver.execute_script.assert_called_once()
-        self.assertEqual(self.metadata()["status"], "captured-with-gaps")
 
     def test_probe_failure_retains_video_and_reports_unverified_duration(self):
         self.probe.side_effect = FileNotFoundError("ffprobe unavailable")

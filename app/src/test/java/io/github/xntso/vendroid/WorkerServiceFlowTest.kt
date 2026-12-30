@@ -6,11 +6,13 @@ import io.github.xntso.vendroid.utils.exception.OpenFileException
 import io.github.xntso.vendroid.utils.exception.UsbCommunicationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.debug.DebugProbes
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -22,13 +24,11 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.Random
 
+@ExperimentalCoroutinesApi
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class WorkerServiceFlowTest {
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
-
-    @AfterEach
-    fun stopWorkers() = coroutineScope.stopTestWorkers()
 
     private fun testBasicWriteVerifyFlow(devSize: Int, blockSize: Int) = runBlocking {
         val random = Random()
@@ -303,7 +303,14 @@ class WorkerServiceFlowTest {
         @JvmStatic
         @BeforeAll
         fun setUp() {
+            DebugProbes.install()
             setUpMockTelemetry()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun tearDown() {
+            DebugProbes.uninstall()
         }
     }
 }

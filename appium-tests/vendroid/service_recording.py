@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
-from time import monotonic, sleep
+from time import monotonic
 
 from vendroid.mjpeg_recording import MjpegRecorder
 
@@ -72,37 +72,21 @@ class ServiceRecording:
 
     def capture_active_service(self):
         def capture():
-            # The confirmation tap can return before Android creates WorkerService.
-            # Sample only the service state. Never send a second confirmation.
-            package = self.report["package"]
-            deadline = monotonic() + 1.5
-            for sample in range(1, 6):
-                if sample > 1:
-                    if monotonic() + 0.25 > deadline:
-                        break
-                    sleep(0.25)
-                output = self.driver.execute_script("mobile: shell", {
-                    "command": "dumpsys",
-                    "args": ["activity", "services", package],
-                    "includeStderr": False,
-                    "timeout": 5000,
-                })
-                if not isinstance(output, str) or not output.strip():
-                    raise ValueError("No service dump was returned")
-                records = re.split(r"(?m)^[ \t]*(?:\* )?ServiceRecord\{", output)[1:]
-                worker = next((record for record in records
-                               if record.partition("\n")[0].rstrip().endswith(package + "/.service.WorkerService}")), "")
-                foreground = bool(re.search(r"\bisForeground=true\b", worker))
-                notification = "foregroundNoti=Notification(" in worker
-                self.report["service_samples"] = sample
-                if foreground and notification:
-                    break
+            output = self.driver.execute_script("mobile: shell", {
+                "command": "dumpsys",
+                "args": ["activity", "services", self.report["package"]],
+                "includeStderr": False,
+                "timeout": 5000,
+            })
+            if not isinstance(output, str) or not output.strip():
+                raise ValueError("No service dump was returned")
             (self.directory / "active-service.txt").write_text(output, encoding="utf-8")
+            foreground = "WorkerService" in output and bool(re.search(r"\bisForeground=true\b", output))
             self.report["foreground_service_observed"] = foreground
-            self.report["foreground_notification_observed"] = notification
+            self.report["foreground_notification_observed"] = "foregroundNoti=Notification(" in output
             if not foreground:
                 self._gap("active-service", "WorkerService foreground state was not observed")
-            if not notification:
+            if not self.report["foreground_notification_observed"]:
                 self._gap("active-service", "Foreground notification was not observed in the service dump")
         self._optional("active-service", capture)
 
