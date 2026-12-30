@@ -220,19 +220,30 @@ class ValidationSummaryTest(unittest.TestCase):
         with (mock.patch.object(summary, "check_unit_tests", return_value=units),
               mock.patch.object(summary, "check_lint", return_value=0),
               mock.patch.object(summary, "check_apk_reports", side_effect=lambda _, variant, **kw: hashes[variant]),
+              mock.patch.object(summary, "check_guest_logs") as logs,
               mock.patch.object(summary, "check_vm_evidence") as vm):
             vm.return_value = {"test_ventoy_lifecycle_and_firmware": 21, "other": 9}
+            logs.return_value = {"com.android.launcher3": 2, "com.android.systemui": 1, "buffer_timeouts": 25}
             args = dict(commit=COMMIT, base_version=VERSION, version_code="40", ventoy_version="1.1.18")
             text, passed = summary.summarize_ci(self.root, **args)
             self.assertTrue(passed)
             self.assertIn("295 unit tests passed", text)
             self.assertIn("12.35s · <code>Reader.test &lt;br&gt;</code>", text)
             self.assertEqual(vm.call_count, 6)
+            self.assertEqual(logs.call_count, 6)
+            self.assertIn("| preview | xhci | 2 | 1 | 25 |", text)
             for channel, variant in summary.VARIANTS.items():
                 for bus in ("uhci", "xhci"):
+                    logs.assert_any_call(self.root / f"qemu-diagnostics-{channel}-{bus}",
+                                         summary.PROFILES[channel], bus)
                     vm.assert_any_call(self.root / f"qemu-diagnostics-{channel}-{bus}",
                                        summary.PROFILES[channel], bus, commit=COMMIT, base_version=VERSION,
                                        version_code="40", apk_sha256=hashes[variant])
+            logs.side_effect = ValueError("io.github.xntso.vendroid ANR")
+            text, passed = summary.summarize_ci(self.root, **args)
+            self.assertFalse(passed)
+            self.assertIn("io.github.xntso.vendroid ANR", text)
+            logs.side_effect = None
             vm.side_effect = ValueError("bad report\n::error::<br>")
             text, passed = summary.summarize_ci(self.root, **args)
             self.assertFalse(passed)

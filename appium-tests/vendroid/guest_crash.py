@@ -93,12 +93,13 @@ def verify_guest_crash(root: Path):
              r"ComposerService remote \(surfaceflinger\) died"]
     if not all(re.search(pattern, after_signal, re.MULTILINE) for pattern in trace):
         raise ValueError("Missing Bliss SurfaceFlinger/Mesa crash details")
+    app_fault = re.compile(r"(?:ANR in |AndroidRuntime: Process: |Cmdline: |>>> )"
+                           r"io\.(?:github\.xntso\.vendroid|appium\.)")
     for path in logs.glob("test_*.log"):
         if ".app." in path.name:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        if (re.search(r"(?:ANR in |AndroidRuntime: Process: |Cmdline: |>>> )io\.github\.xntso\.vendroid", text)
-                or text.count("Fatal signal ") != int(path.name == f"{case}.log")):
+        if app_fault.search(text) or text.count("Fatal signal ") != int(path.name == f"{case}.log"):
             raise ValueError("Another crash or app failure was recorded")
     evidence = root / "validation"
     lifecycle = json.loads((evidence / "lifecycle.json").read_bytes())
