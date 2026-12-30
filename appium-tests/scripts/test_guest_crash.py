@@ -133,6 +133,8 @@ class GuestCrashTest(unittest.TestCase):
 
     def test_vendroid_crash_anr_or_other_native_fault_vetoes_recovery(self):
         for other in ("E AndroidRuntime: Process: io.github.xntso.vendroid, PID: 33",
+                      "E ActivityManager: ANR in io.appium.uiautomator2.server",
+                      "E AndroidRuntime: Process: io.appium.settings, PID: 34",
                       "ANR in io.github.xntso.vendroid", "F libc    : Fatal signal 6 (SIGABRT)"):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 (self.root / "logcat/test_other.log").write_text(other)

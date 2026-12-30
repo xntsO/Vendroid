@@ -128,6 +128,70 @@ def _default_cases(controller: str) -> tuple[dict[str, float], dict[str, str]]:
     return passed, skipped
 
 
+class GuestLogTest(unittest.TestCase):
+    prefix = "12-30 01:41:19.074  1000  6369 "
+    app_record = prefix + "I ActivityTaskManager: Displayed io.github.xntso.vendroid/.ui.MainActivity\n"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        logcat = self.directory / "logcat"
+        logcat.mkdir()
+        for name in COMMON_REQUIRED_TESTS | XHCI_ONLY_TESTS | UI_TESTS:
+            (logcat / f"{name}.log").write_text(self.app_record)
+        self.log = logcat / "test_mirror_check_starts_without_age_entry.log"
+
+    def check(self, controller="xhci"):
+        return ci_evidence.check_guest_logs(self.directory, PROFILES["preview"], controller)
+
+    def test_records_system_alerts_and_buffer_timeouts_without_treating_them_as_app_hangs(self):
+        events = [
+            "E ActivityManager: ANR in com.android.launcher3",
+            "E ActivityManager: ANR in com.android.systemui (com.android.systemui/.usb.UsbPermissionActivity)",
+            "W OpenGLRenderer: dequeueBuffer failed, error = -110; switching to fallback",
+            "E AndroidRuntime: Process: com.google.android.gms, PID: 2205",
+            "E ActivityManager: ANR in io.github.xntso.vendroid.other",
+            "I appium  : example E ActivityManager: ANR in io.github.xntso.vendroid",
+        ]
+        self.log.write_text(self.app_record + "".join(self.prefix + line + "\n" for line in events))
+        self.assertEqual(self.check(), {"com.android.launcher3": 1, "com.android.systemui": 1, "buffer_timeouts": 1})
+
+    def test_app_and_driver_faults_block_even_when_the_app_returns(self):
+        for event in (
+            "E ActivityManager: ANR in io.github.xntso.vendroid",
+            "E ActivityManager: ANR in io.appium.uiautomator2.server",
+            "E ActivityManager: ANR in io.appium.settings (io.appium.settings/.Settings)",
+            "E AndroidRuntime: Process: io.github.xntso.vendroid:worker, PID: 33",
+            "F DEBUG   : Cmdline: io.github.xntso.vendroid",
+            "F DEBUG   : pid: 22, tid: 33, name: worker  >>> io.github.xntso.vendroid <<<",
+        ):
+            with self.subTest(event=event):
+                self.log.write_text(self.prefix + event + "\n" + self.app_record)
+                with self.assertRaisesRegex(ValueError, r"(ANR|crash) in test_mirror_check"):
+                    self.check()
+
+    def test_a_filtered_or_empty_log_cannot_substitute_for_the_original(self):
+        self.log.with_suffix(".app.log").write_text(self.app_record)
+        for text in ("", "--------- beginning of system\n", self.prefix + "I ActivityManager: Ready"):
+            self.log.write_text(text)
+            with self.assertRaisesRegex(ValueError, "raw logcat"):
+                self.check()
+        self.log.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check()
+
+    def test_each_controller_requires_its_own_case_logs(self):
+        for name in XHCI_ONLY_TESTS:
+            (self.log.parent / f"{name}.log").unlink()
+        self.assertEqual(self.check("uhci")["com.android.systemui"], 0)
+        with self.assertRaises(FileNotFoundError):
+            self.check("xhci")
+        (self.log.parent / "test_home_identity_and_privacy_policy_action.log").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check("uhci")
+
+
 class VmEvidenceGateTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

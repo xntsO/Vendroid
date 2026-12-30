@@ -45,6 +45,11 @@ _OUTCOME_ATTRS: dict[str, str] = {
     "skipped": "skipped",
 }
 _ALLOWED_TESTCASE_CHILDREN = frozenset({*_OUTCOME_ATTRS, "system-out", "system-err", "properties"})
+_THREADTIME = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+")
+_PROCESS_FAULT = re.compile(
+    r"(?:(E\s+ActivityManager\s*:\s*ANR in)|E\s+AndroidRuntime\s*:\s*Process:|"
+    r"F\s+DEBUG\s*:\s*(?:Cmdline:|pid:.*?>>>))\s+([\w.]+)(?=[\s,:]|$)"
+)
 
 
 def expected_junit_policy(
@@ -286,6 +291,36 @@ def check_junit_report(path: Path, controller: str) -> dict[str, float]:
     if unexpected_skips:
         raise ValueError(f"{path.name} has unexpected skipped tests for {controller}: {', '.join(unexpected_skips)}")
     return passed
+
+
+def check_guest_logs(directory: Path, profile: ValidationProfile, controller: str) -> dict[str, int]:
+    """Check required cases' raw logcat even when Android removed an alert before Appium saw it."""
+    counts = {"com.android.launcher3": 0, "com.android.systemui": 0, "buffer_timeouts": 0}
+    # Derive file names from the trusted test policy, never from downloaded XML.
+    required, _, _ = expected_junit_policy(controller)
+    for name in sorted(required):
+        path = directory / "logcat" / f"{name}.log"
+        saw_app = False
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                header = _THREADTIME.match(line)
+                if not header:
+                    continue
+                saw_app |= profile.package in line
+                if line.startswith("W OpenGLRenderer: dequeueBuffer failed, error = -110;", header.end()):
+                    counts["buffer_timeouts"] += 1
+                fault = _PROCESS_FAULT.match(line, header.end())
+                if not fault:
+                    continue
+                anr, process = fault.groups()
+                if process == profile.package or process == "io.appium" or process.startswith("io.appium."):
+                    event = "ANR" if anr else "crash"
+                    raise ValueError(f"{process} {event} in {path.name} at {line[:18]}")
+                if anr and process in ("com.android.launcher3", "com.android.systemui"):
+                    counts[process] += 1
+        if not saw_app:
+            raise ValueError(f"No {profile.package} activity in raw logcat {path.name}")
+    return counts
 
 
 def check_vm_evidence(

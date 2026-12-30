@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 # The CLI runs from the repository root; the shared profiles live in appium-tests.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vendroid.android_evidence import VARIANTS, check_apk_reports, check_lint, check_unit_tests
-from vendroid.ci_evidence import check_vm_evidence
+from vendroid.ci_evidence import check_guest_logs, check_vm_evidence
 from vendroid.firmware_validation import (
     BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state,
     probe_boot_state, secure_boot_rejections,
@@ -329,6 +329,7 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
     rows = [storage, "## Android and installed APKs", ""]
     failures = []
     replacements = []
+    guest_logs = []
 
     def review(label, check, *args, **kwargs):
         try:
@@ -357,16 +358,27 @@ def summarize_ci(root: Path, *, commit: str, base_version: str, version_code: st
         if not digest:
             continue
         for bus in ("uhci", "xhci"):
-            timings = review(f"{channel} {bus}", check_vm_evidence, root / f"qemu-diagnostics-{channel}-{bus}",
-                             profile, bus, commit=commit, base_version=base_version,
+            directory = root / f"qemu-diagnostics-{channel}-{bus}"
+            timings = review(f"{channel} {bus}", check_vm_evidence, directory, profile, bus,
+                             commit=commit, base_version=base_version,
                              version_code=version_code, apk_sha256=digest)
+            counts = review(f"{channel} {bus} logcat", check_guest_logs, directory, profile, bus)
+            if counts:
+                guest_logs.append(f"| {channel} | {bus} | {counts['com.android.launcher3']} | "
+                                  f"{counts['com.android.systemui']} | {counts['buffer_timeouts']} |")
             if timings:
-                if (root / f"qemu-diagnostics-{channel}-{bus}" / "guest-crash").exists():
+                if (directory / "guest-crash").exists():
                     replacements.append(f"- {channel} {bus} passed on a fresh guest after a Bliss graphics crash. "
                                         "The first guest's logs and results are in `guest-crash/`.")
                 lifecycle = timings["test_ventoy_lifecycle_and_firmware"]
                 rows.append(f"| {channel} | {bus} | {len(timings)} | {lifecycle:.1f}s | "
                             f"{sum(timings.values()) - lifecycle:.1f}s | <code>{digest[:12]}</code> |")
+    if guest_logs:
+        rows.extend(["", "### Android guest logs", "",
+                     "Vendroid and Appium hangs or crashes block validation. "
+                     "The counts below describe system processes and graphics warnings in required cases.", "",
+                     "| APK | USB | Launcher3 ANRs | System UI ANRs | Render buffer timeouts |",
+                     "|---|---|---:|---:|---:|", *guest_logs])
     if unit_tests and unit_tests.slowest:
         rows.extend(["", "### Slowest Android unit tests", ""])
         for seconds, name in unit_tests.slowest:
