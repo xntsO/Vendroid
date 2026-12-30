@@ -33,6 +33,17 @@ PLAY = workflow("publish-google-play.yml")
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_unit_stalls_have_a_deadline_and_retain_partial_reports(self):
+        job = JOBS["unit-tests-and-lint"]
+        tests, = [step for step in job["steps"] if "testFossDebugUnitTest" in step.get("run", "")]
+        self.assertLess(int(tests["timeout-minutes"]), int(job["timeout-minutes"]))
+        self.assertIn("--init-script scripts/ci/unit-tests.init.gradle", tests["run"])
+        self.assertIn("verifyDependencyLicenses testFossDebugUnitTest", tests["run"])
+        upload, = [step for step in job["steps"] if "upload-artifact" in step.get("uses", "")]
+        self.assertEqual(upload["if"], "always()")
+        self.assertIn("app/build/test-results/", upload["with"]["path"].splitlines())
+        self.assertIn("app/build/reports/", upload["with"]["path"].splitlines())
+
     def test_only_unsigned_assembly_uses_gradle_task_outputs(self):
         setup = ROOT / ".github/actions/setup-validation-build/action.yml"
         action = yaml.load(setup.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
