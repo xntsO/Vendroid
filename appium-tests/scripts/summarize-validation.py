@@ -14,8 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vendroid.android_evidence import VARIANTS, check_apk_reports, check_lint, check_unit_tests
 from vendroid.ci_evidence import check_guest_logs, check_vm_evidence
 from vendroid.firmware_validation import (
-    BOOT_MARKER, LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state,
-    probe_boot_state, secure_boot_rejections,
+    LINUX_BOOT_CONTROLLER, SECURE_BOOT_CONTROLLER, linux_boot_state, negative_control_state, probe_boot_state,
 )
 from vendroid.validation_profiles import CARD_BYTES, LARGE_DRIVE_BYTES, LIFECYCLE_BYTES, PROFILES, configured_version
 
@@ -181,6 +180,17 @@ SECURE_BOOT_POLICY_REPORT = "secure-boot-policy.json"
 SECURE_BOOT_DISABLED_DIRECTORY = "secure-boot-disabled"
 
 
+def secure_boot_consoles_passed(run, negative):
+    """Recheck both consoles for the enabled and disabled Secure Boot policies."""
+    lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    if not clean_probe(lines, "efi"):
+        return False
+    serial = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
+    state = negative_control_state(serial, negative)
+    return (state["passed"] and negative.get("booted") is False
+            and state["rejections"] == negative.get("rejections"))
+
+
 def secure_boot_passed(report, profile, controller, commit, base_version, evidence):
     """The installed drive booted under enforced Secure Boot only with its MOK enrolled."""
     if not identity_matches(report, profile, controller, commit, base_version) or report.get("layout") != profile.layout:
@@ -198,13 +208,7 @@ def secure_boot_passed(report, profile, controller, commit, base_version, eviden
             and negative.get("passed") is True and negative.get("secure_boot_enforced") is True
             and negative.get("mok_enrolled") is False and negative.get("marker_seen") is False):
         return False
-    # Re-read both guest consoles instead of trusting the recorded flags.
-    run = reports[0].parent
-    lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    if not clean_probe(lines, "efi"):
-        return False
-    refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
-    return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
+    return secure_boot_consoles_passed(reports[0].parent, negative)
 
 
 def secure_boot_policy_passed(report, profile, controller, commit, base_version, evidence):
@@ -231,12 +235,7 @@ def secure_boot_policy_passed(report, profile, controller, commit, base_version,
             and negative.get("passed") is True and negative.get("secure_boot_enforced") is True
             and negative.get("mok_enrolled") is False and negative.get("marker_seen") is False):
         return False
-    run = reports[0].parent
-    lines = (run / "positive" / "serial.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    if not clean_probe(lines, "efi"):
-        return False
-    refused = (run / "negative" / "serial.log").read_text(encoding="utf-8", errors="replace")
-    return BOOT_MARKER not in refused and (negative.get("timed_out") is True or bool(secure_boot_rejections(refused)))
+    return secure_boot_consoles_passed(reports[0].parent, negative)
 
 
 def summarize(root: Path, *, expected_commit=None, base_version=None) -> tuple[str, bool]:

@@ -525,10 +525,10 @@ SHIM_LOCK_GUID = "605dab50-e046-4300-abb6-3dd810dd8b23"
 SECURE_BOOT_CONTROLLER = LINUX_BOOT_CONTROLLER
 SECURE_BOOT_TIMEOUT_SECONDS = 300
 NEGATIVE_MIN_TIMEOUT_SECONDS = 45
-# Firmware, shim and MokManager messages that show an image was refused.
+# A missing disk also produces "failed to load Boot". Seeing a MokManager
+# path or menu alone likewise says nothing about signature verification.
 SECURE_BOOT_REJECTIONS = (
-    "Verification failed", "Security Violation", "Access Denied", "failed to load Boot",
-    "MokManager", "MOK management", "Boot Violation",
+    "Verification failed", "Security Violation", "Access Denied", "Boot Violation",
 )
 SECURE_BOOT_LIMITATIONS = [
     "Uses Ubuntu's OVMF Secure Boot build and Microsoft keys in QEMU, not vendor firmware or real key "
@@ -560,12 +560,10 @@ def secure_boot_rejections(text: str) -> list[str]:
 
 
 def negative_control_state(text: str, result: dict) -> dict:
-    """A negative control passes only if QEMU ran, the probe never ran, and
-    firmware visibly refused the boot or was still refusing at the deadline.
-    An early QEMU exit without a refusal (for example a bad option) fails."""
+    """Only a visible refusal demonstrates enforcement. A silent timeout is inconclusive."""
     rejections = secure_boot_rejections(text)
-    marker = BOOT_MARKER in text
-    refused = bool(rejections) or result.get("timed_out") is True
+    marker = BOOT_MARKER in _TERMINAL_ESCAPES.sub("", text)
+    refused = bool(rejections) and result.get("timed_out") is False
     return {"rejections": rejections, "booted": marker,
             "passed": result.get("launched") is True and not marker and refused}
 
@@ -710,7 +708,7 @@ def validate_secure_boot(
     )
     serial = Path(result["serial_log"]).read_text(encoding="utf-8", errors="replace")
     if result.get("launched"):
-        # Not reaching the probe is this check's success; a launch error keeps its own message.
+        # Check the final console again in case the probe started after the refusal.
         result.update(negative_control_state(serial, result))
         if result["passed"]:
             result.pop("error", None)
