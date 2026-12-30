@@ -1,6 +1,7 @@
 """Replay Appium setup, confirmation scrolling and delayed USB dialogs."""
 
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -146,10 +147,10 @@ class GuestUsbAttachmentTest(unittest.TestCase):
                     clock[0] += startup
 
                 driver.activate_app.side_effect = activate
+                driver.find_elements.return_value = [button]
                 button.click.side_effect = lambda: events.append(("select", clock[0]))
                 with (patch.object(utils.time, "sleep", side_effect=sleep),
                       patch.object(utils.time, "monotonic", side_effect=lambda: clock[0]),
-                      patch.object(test_qemu, "wait_for_element", return_value=button),
                       patch.object(test_qemu.app, "select_first_usb_device_if_multiple") as select,
                       patch.object(test_qemu.app, "grant_usb_permission") as grant):
                     test_qemu.restart_and_scan(driver, drive)
@@ -276,12 +277,92 @@ class ConfirmationScrollTest(unittest.TestCase):
                 driver.find_elements.assert_called_with("xpath", f'//*[@resource-id="{tag}"]')
 
 
-def _fake_element(*, resource_id="", content_desc="", enabled="true", displayed=True):
+def _fake_element(*, resource_id="", content_desc="", enabled="true", displayed=True, text=""):
     element = Mock()
     element.is_displayed.return_value = displayed
-    attributes = {"resource-id": resource_id, "content-desc": content_desc, "enabled": enabled}
+    element.is_enabled.return_value = enabled == "true"
+    attributes = {"resource-id": resource_id, "content-desc": content_desc, "enabled": enabled, "text": text}
     element.get_attribute.side_effect = lambda name: attributes.get(name)
     return element
+
+
+class BlissScanDialogTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS="true", VENDROID_TEST_USB_BUS="xhci.0"))
+        self.driver = Mock()
+        self.warning = self.enterContext(patch.object(actions, "print", create=True))
+        self.wait = self.enterContext(patch.object(actions, "get_wait"))
+        self.wait.return_value.until.side_effect = self.poll
+        self.button = _fake_element(resource_id="android:id/aerr_wait", text="Wait")
+        self.title = _fake_element(resource_id="android:id/alertTitle", text="Launcher3 isn't responding")
+
+    def poll(self, condition):
+        for _ in range(4):
+            if result := condition(self.driver):
+                return result
+        raise TimeoutException("Scan still blocked")
+
+    def test_launcher_blocks_a_rescan_until_wait_then_install_is_tapped_once(self):
+        install = Mock()
+        self.driver.find_elements.side_effect = [[], [self.title, self.button], [install]]
+        actions.tap_install_ventoy(self.driver, timeout=15)
+        self.wait.assert_called_once_with(self.driver, 15)
+        self.button.click.assert_called_once_with()
+        install.click.assert_called_once_with()
+        self.assertIn("Launcher3 isn't responding", self.warning.call_args.args[0])
+        query = call("xpath", '//*[@resource-id="installVentoyCTA"]')
+        self.assertEqual(self.driver.find_elements.call_args_list,
+                         [query, call("xpath", actions._BLISS_ANR_CONTROLS), query])
+
+    def test_system_ui_alert_over_permission_still_requires_real_grant(self):
+        title = _fake_element(resource_id="android:id/alertTitle", text="System UI isn't responding")
+        ok = _fake_element(resource_id="android:id/button1")
+        granted = _fake_element(content_desc="Permission granted")
+        self.driver.find_elements.side_effect = [[], [title, self.button], [ok], [granted]]
+        with patch.object(actions, "wait_for_element") as grant:
+            actions.grant_usb_permission(self.driver)
+        grant.return_value.click.assert_called_once_with()
+        self.button.click.assert_called_once_with()
+        ok.click.assert_called_once_with()
+        self.wait.assert_called_once_with(self.driver, 15)
+        self.assertEqual(self.driver.find_elements.call_count, 4)
+
+    def test_a_stuck_system_dialog_cannot_extend_the_deadline_or_confirm_a_grant(self):
+        self.driver.find_elements.side_effect = [[], [self.title, self.button], [], [], []]
+        with patch.object(actions, "wait_for_element") as grant, self.assertRaises(TimeoutException):
+            actions.grant_usb_permission(self.driver)
+        self.wait.assert_called_once_with(self.driver, 15)
+        grant.return_value.click.assert_called_once_with()
+        self.button.click.assert_called_once_with()
+        self.warning.assert_called_once()
+
+    def test_never_wait_on_vendroid_or_other_alerts_or_click_close(self):
+        for label in ("Vendroid isn't responding", "Appium Settings isn't responding", "System UI keeps stopping"):
+            title = _fake_element(resource_id="android:id/alertTitle", text=label)
+            self.driver.find_elements.return_value = [title, self.button]
+            self.assertIsNone(actions._bliss_wait_button(self.driver))
+        self.button.click.assert_not_called()
+        for button in (
+            _fake_element(resource_id="android:id/aerr_close", text="Close app"),
+            _fake_element(resource_id="android:id/aerr_wait", text="Wait", enabled="false"),
+            _fake_element(resource_id="android:id/aerr_wait", text="Wait", displayed=False),
+        ):
+            self.driver.find_elements.return_value = [self.title, button]
+            self.assertIsNone(actions._bliss_wait_button(self.driver))
+        for resource in ("parentPanel", "alertTitle", "aerr_wait", "aerr_close"):
+            self.assertIn(f'@package="android" and @resource-id="android:id/{resource}"', actions._BLISS_ANR_CONTROLS)
+        self.warning.assert_not_called()
+
+    def test_no_dialog_probe_on_normal_or_non_ci_scans(self):
+        self.driver.find_elements.return_value = [Mock()]
+        actions.tap_install_ventoy(self.driver)
+        self.driver.find_elements.assert_called_once_with("xpath", '//*[@resource-id="installVentoyCTA"]')
+        self.driver.find_elements.reset_mock()
+        self.driver.find_elements.return_value = []
+        with patch.dict(os.environ, GITHUB_ACTIONS=""), self.assertRaises(TimeoutException):
+            actions.tap_install_ventoy(self.driver)
+        query = call("xpath", '//*[@resource-id="installVentoyCTA"]')
+        self.assertEqual(self.driver.find_elements.call_args_list, [query] * 4)
 
 
 class PermissionTrace:
@@ -534,8 +615,8 @@ class UsbPermissionTest(unittest.TestCase):
                 polls[0] += 1
                 return [stale] if polls[0] == 1 else [ready]
 
-        result = utils.get_wait(FlakyDriver(), timeout=2).until(actions._complete_usb_permission)
-        self.assertTrue(result)
+        with patch.object(actions, "wait_for_element"):
+            actions.grant_usb_permission(FlakyDriver())
         self.assertEqual(polls[0], 2)
 
 
