@@ -8,6 +8,7 @@ also needs virt-fw-vars from the pinned virt-firmware PyPI release.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -352,6 +353,7 @@ def _boot_mode(
     state=None, timeout: int = BOOT_TIMEOUT_SECONDS, accelerator: str = "tcg",
     failure_message: str = "Probe marker or matching firmware line missing from guest serial output",
     usb_controller: str = "ehci", machine: str = "pc", firmware: dict | None = None, stop_on=None, cancel=None,
+    background: bool = False,
 ) -> dict:
     """Boot once and watch the guest serial console.
 
@@ -391,8 +393,13 @@ def _boot_mode(
             pflash = (code, variables, bool(firmware and firmware["secure"]))
         command = qemu_command(qemu, image, serial, qmp_path, accelerator=accelerator,
                                usb_controller=usb_controller, machine=machine, pflash=pflash)
+        # Queued snapshot boots share four runner CPUs with Android. Let the UI
+        # run first under contention, while keeping both firmware guests parallel.
+        if background:
+            command = ["nice", "-n", "5", *command]
         result["command"] = command
         with stderr.open("wb") as log:
+            result["started_at"] = datetime.now(timezone.utc).isoformat()
             process = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -448,6 +455,7 @@ def _boot_mode(
         result["error"] = str(error)
     finally:
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        result["finished_at"] = datetime.now(timezone.utc).isoformat()
         qmp_directory.cleanup()
     return result
 
@@ -480,9 +488,10 @@ def _verify_boot_modes(image_path, output_dir, modes, *, prefix, metadata, **opt
     # Each VM has its own -snapshot overlay, flash variables, QMP socket, logs and
     # process group. Never unlock the backing image or hand it back to Android early.
     started = time.monotonic()
+    background = metadata.get("checkpoint") is not None and os.getenv("GITHUB_ACTIONS") == "true"
     with ThreadPoolExecutor(max_workers=2) as pool:
         boots = {mode: pool.submit(_boot_mode, image, run / mode, mode, qemu,
-                                   accelerator=accelerator, **options) for mode in modes}
+                                   accelerator=accelerator, background=background, **options) for mode in modes}
         results = {mode: boot.result() for mode, boot in boots.items()}
     report = {
         **metadata, "image_path": str(image), "image_format": "raw", "accelerator": accelerator,

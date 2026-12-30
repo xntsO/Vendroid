@@ -47,6 +47,8 @@ The **Lifecycle writes** table measures each install, repair and update from the
 
 Elapsed time starts at the GitHub trigger. The live comparison ends when the last required upstream job finishes. A completed run also reports total wall time. Runner time sums the upstream jobs, including parallel work. It excludes the evidence review and signing and differs from billed minutes. APK time includes shared preparation. Pytest, individual tests and overlapping boots measure nested work and must not be added together. Compare similar coverage, runner CPUs and cache state. A lookup of an existing result measures response time and avoids a duplicate build.
 
+On GitHub runners, queued BIOS and UEFI checks use `nice -n 5` so Android can render first when the CPUs are busy. The firmware reports include the actual command and UTC start and end times for each boot. The separate Secure Boot controls retain their default priority. Use the guest log counts alongside boot durations to check whether scheduling changes help.
+
 ## Automated evidence
 
 - Debug, optimized, beta (Preview) and GPT candidate APKs share one checked native rebuild and one pinned payload within the run. Three optimized builds run in parallel with the debug build, unit tests and lint. Each channel starts its two VMs when its APK and the shared fixtures are ready. Each build verifies its own packaged libraries, licenses and notices. Signing and Play distribution prepare fresh inputs and verify the same Ventoy archive checksum.

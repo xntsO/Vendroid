@@ -186,6 +186,19 @@ class ParallelBootTest(unittest.TestCase):
             firmware.verify_firmware_boot(self.disk, self.root)
         boot.assert_not_called()
 
+    def test_only_ci_checkpoint_boot_pairs_get_background_priority(self):
+        for action, checkpoint, expected in (
+            ("true", {"name": "boot-after-install"}, True),
+            ("true", None, False),
+            ("", {"name": "boot-after-install"}, False),
+        ):
+            with (self.subTest(action=action, checkpoint=checkpoint),
+                  mock.patch.dict(os.environ, GITHUB_ACTIONS=action),
+                  mock.patch.object(firmware.shutil, "which", return_value="qemu"),
+                  mock.patch.object(firmware, "_boot_mode", return_value={"passed": True}) as boot):
+                firmware.verify_firmware_boot(self.disk, self.root, checkpoint=checkpoint)
+                self.assertEqual([call.kwargs["background"] for call in boot.call_args_list], [expected] * 2)
+
 
 class QemuCommandTest(unittest.TestCase):
     image, serial, qmp = Path("/runs/disk.img"), Path("/runs/serial.log"), Path("/qmp/monitor.sock")
@@ -512,6 +525,7 @@ class BootLoopTest(unittest.TestCase):
 
     def test_a_refusal_stops_the_run_after_the_grace_period(self):
         result = self.run_boot("BdsDxe: failed to load Boot0001: Access Denied\n", "refused")
+        self.assertEqual(result["command"][0], str(self.qemu))
         self.assertEqual((False, False, True, True), (result["passed"], result["timed_out"],
                                                        result["stop_condition_seen"], result["launched"]))
         self.assertLess(result["elapsed_seconds"], 15)
@@ -521,6 +535,15 @@ class BootLoopTest(unittest.TestCase):
         self.assertEqual(b"flash", (self.root / "refused" / "OVMF_VARS_4M.fd").read_bytes())
         serial = Path(result["serial_log"]).read_text(encoding="utf-8")
         self.assertTrue(firmware.negative_control_state(serial, result)["passed"])
+
+    def test_background_boot_keeps_the_probe_and_records_its_time_window(self):
+        serial = f"{firmware.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=pc\n"
+        with mock.patch.dict(os.environ, FAKE_QEMU_SERIAL=serial):
+            result = firmware._boot_mode(self.root / "disk.img", self.root / "background", "bios",
+                                         str(self.qemu), timeout=15, background=True)
+        self.assertEqual(result["command"][:4], ["nice", "-n", "5", str(self.qemu)])
+        self.assertTrue(result["passed"])
+        self.assertLess(result["started_at"], result["finished_at"])
 
     def test_the_probe_marker_ends_a_positive_run_at_once(self):
         result = self.run_boot(f"{firmware.BOOT_MARKER}\nVENDROID_CI_BOOT_FIRMWARE=efi\n", "booted")
