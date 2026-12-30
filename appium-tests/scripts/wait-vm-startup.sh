@@ -36,5 +36,13 @@ fi
 "${adb[@]}" shell pm set-home-activity com.android.launcher3
 "${adb[@]}" shell input keyevent KEYCODE_HOME
 
-# Enable pointer location to see what the appium tests are doing
-"${adb[@]}" shell settings put system pointer_location 1
+if [[ "${GITHUB_ACTIONS:-}" == true && -n "${VENDROID_TEST_USB_BUS:-}" ]]; then
+    # Bliss renders in software. Avoid compositing a debug overlay on every
+    # touch and animating window changes on every cold start and USB prompt.
+    # Leave in-app animators and Android's error dialogs enabled.
+    "${adb[@]}" shell settings put system pointer_location 0
+    "${adb[@]}" shell settings put global window_animation_scale 0
+    "${adb[@]}" shell settings put global transition_animation_scale 0
+else
+    "${adb[@]}" shell settings put system pointer_location 1
+fi
