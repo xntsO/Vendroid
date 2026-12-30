@@ -1,4 +1,3 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
 @file:Suppress("RunBlockingInSuspendFunction")
 
 package io.github.xntso.vendroid
@@ -8,14 +7,11 @@ import io.github.xntso.vendroid.massstorage.BlockDeviceOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
-import kotlinx.coroutines.debug.DebugProbes
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -71,7 +67,6 @@ private class ParkingBlockDeviceDriver(
     }
 }
 
-@ExperimentalCoroutinesApi
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class BlockDeviceInputStreamTest {
@@ -366,19 +361,11 @@ class BlockDeviceInputStreamTest {
         @JvmStatic
         @BeforeAll
         fun setUp() {
-            DebugProbes.install()
             setUpMockTelemetry()
-        }
-
-        @JvmStatic
-        @AfterAll
-        fun tearDown() {
-            DebugProbes.uninstall()
         }
     }
 }
 
-@ExperimentalCoroutinesApi
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class BlockDeviceOutputStreamTest {
@@ -679,14 +666,7 @@ class BlockDeviceOutputStreamTest {
         @JvmStatic
         @BeforeAll
         fun setUp() {
-            DebugProbes.install()
             setUpMockTelemetry()
-        }
-
-        @JvmStatic
-        @AfterAll
-        fun tearDown() {
-            DebugProbes.uninstall()
         }
     }
 }
