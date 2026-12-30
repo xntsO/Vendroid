@@ -304,16 +304,19 @@ def main():
         runs = [api(f"runs/{int(os.environ['GITHUB_RUN_ID'])}")]
     else:
         runs = [api(f"runs/{number}") for number in dict.fromkeys(args.run or ())]
-    samples = recent(args.recent) if args.recent else []
+    try:
+        samples = recent(args.recent) if args.recent else []
+    except ValueError as error:
+        raise SystemExit(f"Cannot collect comparable runs. {error}.") from None
     for run in runs:
-        jobs = job_list(run)
         try:
+            jobs = job_list(run)
             samples.append(measure(run, jobs, live=args.live))
-        except ReplacedGuest as error:
-            if args.live:
+        except ValueError as error:
+            if args.live and isinstance(error, ReplacedGuest):
                 print(f"Skipping benchmark. {error}.")
                 return
-            raise SystemExit(str(error)) from None
+            raise SystemExit(f"Cannot benchmark run {run['id']}. {error}.") from None
     rejected = None
     if args.evidence:
         try:

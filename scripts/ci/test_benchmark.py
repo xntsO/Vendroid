@@ -290,6 +290,21 @@ class EvidenceTest(RunFixture):
         with self.assertRaises(FileNotFoundError):
             self.phases()
 
+    def test_excluded_run_identifies_the_run_and_does_not_write_a_sample(self):
+        for attempt, outcome, reason in ((2, "success", "Reruns"), (1, "cancelled", "Unsuccessful")):
+            with self.subTest(attempt=attempt, outcome=outcome):
+                self.run_info.update(run_attempt=attempt, conclusion=outcome)
+                code, _, output, _ = self.command("--run", "20")
+                self.assertIn("Cannot benchmark run 20", code)
+                self.assertIn(reason, code)
+                self.assertIsNone(output)
+
+    def test_insufficient_history_explains_why_the_sample_is_unavailable(self):
+        with patch.object(benchmark, "recent", side_effect=ValueError("Only 2 comparable runs")):
+            code, _, output, _ = self.command("--recent", "8")
+        self.assertEqual("Cannot collect comparable runs. Only 2 comparable runs.", code)
+        self.assertIsNone(output)
+
     def test_evidence_only_adds_phases_and_needs_no_api_call(self):
         code, _, plain, calls = self.command("--run", "20")
         self.assertIsNone(code)
