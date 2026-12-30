@@ -120,6 +120,7 @@ class BootQueueTest(unittest.TestCase):
             self.assertEqual(data, entry["clone_bytes"])
             self.assertEqual(digest, entry["checkpoint"]["source_sha256"])
             self.assertEqual(digest, entry["checkpoint"]["copy_sha256"])
+            self.assertNotIn("previous_probe_pass", entry["checkpoint"])
             self.assertEqual(len(data), entry["checkpoint"]["image_bytes"])
             self.assertGreaterEqual(entry["checkpoint"]["preparation_seconds"], 0.0)
             self.assertFalse(entry["clone"].exists(), "Private clone must be removed on exit")
@@ -142,7 +143,7 @@ class BootQueueTest(unittest.TestCase):
                 if checkpoint["name"] == "boot-after-install":
                     first_started.set()
                     self.assertTrue(release_first.wait(timeout=5))
-                return {"passed": True, "name": checkpoint["name"]}
+                return {"passed": True, "checkpoint": checkpoint}
             finally:
                 with lock:
                     active -= 1
@@ -160,6 +161,9 @@ class BootQueueTest(unittest.TestCase):
         self.assertEqual(1, max_active)
         self.assertEqual(expected_order, order)
         self.assertEqual(expected_order, list(results.keys()))
+        self.assertNotIn("previous_probe_pass", results["boot-after-install"]["checkpoint"])
+        for name in ("boot-after-healthy-repair", "boot-after-update"):
+            self.assertEqual("boot-after-install", results[name]["checkpoint"]["previous_probe_pass"])
 
     def test_alpine_fixture_prepared_only_on_clone_after_hash_check_and_only_for_linux_submission(self):
         original_bytes = _dummy_disk_bytes(7)
@@ -198,7 +202,7 @@ class BootQueueTest(unittest.TestCase):
         def fake_firmware_verify(clone: Path, output_path: Path, *, checkpoint: dict, cancel: threading.Event):
             clones.append(clone)
             firmware_checkpoints.append(dict(checkpoint))
-            self.assertEqual(self.evidence / "boot-healthy-repair", output_path)
+            self.assertEqual(self.evidence / checkpoint["name"].replace("-after-", "-"), output_path)
             self.assertEqual(original_bytes, clone.read_bytes())
             return {"passed": True, "kind": "firmware"}
 
@@ -209,11 +213,12 @@ class BootQueueTest(unittest.TestCase):
             mock.patch.object(boot_queue, "verify_firmware_boot", side_effect=fake_firmware_verify),
         ):
             with BootQueue(self.disk, self.evidence) as queue:
+                queue.submit("boot-after-install", "boot-install")
                 queue.submit("linux-boot-after-install", "linux-boot-install", linux_iso=alpine_iso)
                 queue.submit("boot-after-healthy-repair", "boot-healthy-repair")
                 results = queue.results()
 
-        self.assertEqual(["linux-boot-after-install", "boot-after-healthy-repair"], list(results.keys()))
+        self.assertEqual(["boot-after-install", "linux-boot-after-install", "boot-after-healthy-repair"], list(results))
         self.assertEqual(1, len(mounted_calls))
         self.assertNotEqual(self.disk.resolve(), mounted_calls[0][0].resolve())
         self.assertTrue(mounted_calls[0][1])
@@ -221,7 +226,10 @@ class BootQueueTest(unittest.TestCase):
         self.assertEqual(1, len(linux_checkpoints))
         self.assertEqual(original_sha, linux_checkpoints[0]["source_sha256"])
         self.assertEqual(original_sha, linux_checkpoints[0]["copy_sha256"])
-        self.assertEqual(1, len(firmware_checkpoints))
+        self.assertNotIn("previous_probe_pass", linux_checkpoints[0])
+        self.assertEqual(2, len(firmware_checkpoints))
+        self.assertNotIn("previous_probe_pass", firmware_checkpoints[0])
+        self.assertEqual("boot-after-install", firmware_checkpoints[1]["previous_probe_pass"])
         self.assertEqual(original_bytes, self.disk.read_bytes())
         for clone in clones:
             self.assertFalse(clone.exists())
