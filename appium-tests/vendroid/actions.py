@@ -35,25 +35,29 @@ def _bliss_wait_button(driver: Remote):
     return None
 
 
-def _wait_for_scan_controls(driver: Remote, timeout: int, xpath: str, accept):
+def _scan_lookup(driver: Remote):
+    """Share one system Wait allowance between polls for the same control."""
     can_wait = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("VENDROID_TEST_USB_BUS") in ("xhci.0", "uhci.0")
 
-    def poll(current):
+    def find(xpath: str):
         nonlocal can_wait
-        if elements := current.find_elements("xpath", xpath):
-            return accept(elements)
-        if can_wait and (button := _bliss_wait_button(current)):
+        elements = driver.find_elements("xpath", xpath)
+        if not elements and can_wait and (button := _bliss_wait_button(driver)):
             # Consume the allowance before clicking, even if the element goes stale.
             can_wait = False
             button.click()
-        return False
+        return elements
 
-    return get_wait(driver, timeout).until(poll)
+    return find
 
 
-def tap_install_ventoy(driver: Remote, timeout: int = 3):
-    button = _wait_for_scan_controls(driver, timeout, '//*[@resource-id="installVentoyCTA"]', lambda rows: rows[0])
-    button.click()
+def wait_for_scan_element(driver: Remote, xpath: str, timeout: int = 15):
+    find = _scan_lookup(driver)
+    return get_wait(driver, timeout).until(lambda _: find(xpath))[0]
+
+
+def tap_install_ventoy(driver: Remote):
+    wait_for_scan_element(driver, '//*[@resource-id="installVentoyCTA"]').click()
 
 
 def open_ventoy_advanced_options(driver: Remote):
@@ -177,16 +181,17 @@ _USB_SELECTION_XPATH = '//*[@resource-id="writeImageButton" or @resource-id="usb
 
 def select_first_usb_device_if_multiple(driver: Remote, timeout: int = 15):
     selected = False
+    find = _scan_lookup(driver)
 
-    def select_or_confirm(current: Remote):
+    def select_or_confirm(_):
         nonlocal selected
         if selected:
             return any(
                 element.is_displayed()
-                for element in current.find_elements("xpath", '//*[@resource-id="writeImageButton"]')
+                for element in find('//*[@resource-id="writeImageButton"]')
             )
         rows = []
-        for element in current.find_elements("xpath", _USB_SELECTION_XPATH):
+        for element in find(_USB_SELECTION_XPATH):
             if not element.is_displayed():
                 continue
             resource_id = element.get_attribute("resource-id")
@@ -205,11 +210,11 @@ def select_first_usb_device_if_multiple(driver: Remote, timeout: int = 15):
 
 
 def grant_usb_permission(driver: Remote):
-    grant_btn = wait_for_element(driver, '//*[@resource-id="grantUsbPermissionButton"]')
-    grant_btn.click()
+    wait_for_scan_element(driver, '//*[@resource-id="grantUsbPermissionButton"]').click()
 
     # A delayed system dialog must not be mistaken for an existing grant.
-    _wait_for_scan_controls(driver, 15, _USB_PERMISSION_STATE_XPATH, _complete_usb_permission)
+    find = _scan_lookup(driver)
+    get_wait(driver, 15).until(lambda _: _complete_usb_permission(find(_USB_PERMISSION_STATE_XPATH)))
 
 
 _POST_SCAN_CONTROL_TAGS = (

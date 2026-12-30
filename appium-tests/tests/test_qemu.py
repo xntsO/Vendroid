@@ -158,8 +158,7 @@ def restart_and_scan(driver, drive=None):
         restart()
     else:
         drive.attach(during_probe=restart)
-    # A cold-start accessibility query can consume the helper's default 3 s timeout.
-    app.tap_install_ventoy(driver, timeout=15)
+    app.tap_install_ventoy(driver)
     app.select_first_usb_device_if_multiple(driver)
     app.grant_usb_permission(driver)
 
@@ -201,7 +200,7 @@ def boot_region_digest(path):
 def validation_identity(driver, profile):
     assert package_name == profile.package
     version = profile.version(configured_version())
-    wait_for_element(driver, f'//*[@text="{profile.app_name} v{version}"]', timeout=15)
+    app.wait_for_scan_element(driver, f'//*[@text="{profile.app_name} v{version}"]')
     assert driver.current_package == profile.package
     return {"channel": profile.channel, "package": profile.package, "version": version,
             "commit": os.environ["GITHUB_SHA"]}
