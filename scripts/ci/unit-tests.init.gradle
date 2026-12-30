@@ -9,7 +9,7 @@ allprojects {
         systemProperty 'junit.jupiter.execution.timeout.default', '2 m'
         systemProperty 'junit.jupiter.execution.timeout.threaddump.enabled', 'true'
         testLogging {
-            events 'started', 'failed', 'skipped'
+            events 'started', 'passed', 'failed', 'skipped'
             // JUnit prints thread stacks to stdout before it interrupts a test.
             showStandardStreams = true
         }

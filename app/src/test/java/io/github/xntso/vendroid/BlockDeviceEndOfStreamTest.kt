@@ -1,16 +1,21 @@
 package io.github.xntso.vendroid
 
 import io.github.xntso.vendroid.massstorage.BlockDeviceInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.jahnen.libaums.core.driver.BlockDeviceDriver
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
@@ -25,6 +30,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 @ExtendWith(RobolectricExtension::class)
 @Config(application = VendroidApplication::class)
 class BlockDeviceEndOfStreamTest {
+    private val scope = CoroutineScope(Dispatchers.IO)
+
+    @AfterEach
+    fun stopWorkers() = scope.stopTestWorkers()
+
     // Stop at the first capacity check after sending the final block to the reader.
     private class TwoBlocks : BlockDeviceDriver {
         val parked = CountDownLatch(1)
@@ -51,7 +61,6 @@ class BlockDeviceEndOfStreamTest {
 
     private suspend fun rewind(offset: Long) = coroutineScope {
         val device = TwoBlocks()
-        val scope = CoroutineScope(Dispatchers.IO)
         val input = BlockDeviceInputStream(device, scope, bufferBlocks = 1, prefetchBuffers = 1)
         try {
             assertEquals(1023L, input.seekAsync(1023))
@@ -67,7 +76,6 @@ class BlockDeviceEndOfStreamTest {
             input.closeAsync()
         } finally {
             device.release.countDown()
-            scope.cancel()
         }
     }
 
@@ -83,38 +91,43 @@ class BlockDeviceEndOfStreamTest {
 
     @Test
     fun sequentialReadsKeepTheLastPrefetchedBlock() = runBlocking {
-        val scope = CoroutineScope(Dispatchers.IO)
         val device = MemoryBufferBlockDeviceDriver(1024, 512)
         device.backingBuffer[1023] = 42
-        try {
-            withTimeout(30_000) {
-                repeat(1000) {
-                    val input = BlockDeviceInputStream(device, scope, bufferBlocks = 1, prefetchBuffers = 1)
-                    val bytes = ByteArray(1024)
-                    assertEquals(bytes.size, input.readAsync(bytes))
-                    assertEquals(42, bytes.last().toInt())
-                    assertEquals(-1, input.readAsync())
-                    input.closeAsync()
-                }
+        withTimeout(30_000) {
+            repeat(1000) {
+                val input = BlockDeviceInputStream(device, scope, bufferBlocks = 1, prefetchBuffers = 1)
+                val bytes = ByteArray(1024)
+                assertEquals(bytes.size, input.readAsync(bytes))
+                assertEquals(42, bytes.last().toInt())
+                assertEquals(-1, input.readAsync())
+                input.closeAsync()
             }
-        } finally {
-            scope.cancel()
         }
     }
 
     @Test
-    fun aFailedTransferIsNeverMistakenForEof() = runBlocking {
-        val scope = CoroutineScope(Dispatchers.IO)
+    fun completedPrefetchFailureReachesTheReaderWithoutRestarting() = runBlocking {
         val device = MemoryBufferBlockDeviceDriver(1024, 512).apply {
-            throwAtBlockOffset = 0L
+            throwAtBlockOffset = 1L
             exceptionToThrow = { IOException("read failed") }
         }
         val input = BlockDeviceInputStream(device, scope, bufferBlocks = 1, prefetchBuffers = 1)
-        try {
-            val failure = assertThrows<IOException> { withTimeout(5_000) { input.readAsync() } }
+        withTimeout(5_000) {
+            assertEquals(512, input.readAsync(ByteArray(512)))
+            scope.coroutineContext.job.children.forEach { it.join() }
+            val failure = assertThrows<IOException> { input.readAsync() }
             assertEquals("read failed", failure.message)
-        } finally {
-            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aCancelledWorkerWakesTheReaderEvenBeforeStarting() = runBlocking {
+        val device = MemoryBufferBlockDeviceDriver(1024, 512)
+        val input = BlockDeviceInputStream(device, scope)
+        scope.cancel()
+        withTimeout(5_000) {
+            val failure = assertThrows<CancellationException> { input.readAsync() }
+            assertFalse(failure is TimeoutCancellationException)
         }
     }
 }

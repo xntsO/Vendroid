@@ -2,6 +2,7 @@ package io.github.xntso.vendroid.massstorage
 
 import android.util.Log
 import io.github.xntso.vendroid.utils.AsyncInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -217,6 +218,8 @@ class BlockDeviceInputStream(
                     } catch (_: ClosedSendChannelException) {
                         // Channel closed, stop
                         break
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(
                             TAG,
@@ -432,16 +435,17 @@ class BlockDeviceInputStream(
     override suspend fun closeAsync() {
         // The IO thread (and thus the channel) is only started on first read; nothing
         // to close if it never ran (e.g. a 0-byte/unreadable source).
-        synchronized(workerLock) {
+        val (channel, worker) = synchronized(workerLock) {
             closed = true
             if (!::mBlockChannel.isInitialized) return
+            mBlockChannel to mIoThreadJob
         }
         setPosition(sizeBytes) // Move to EOF
-        mBlockChannel.close()
+        channel.close()
 
         try {
             while (true) {
-                mBlockChannel.receive()
+                channel.receive()
             }
         } catch (e: ClosedReceiveChannelException) {
             // Ignore
@@ -450,7 +454,7 @@ class BlockDeviceInputStream(
         // Wait for the I/O worker to fully terminate so no native block-device read is still in
         // flight when the caller moves on: the underlying libusb handle is not safe against
         // concurrent transfers and would crash natively.
-        withTimeoutOrNull(IO_THREAD_JOIN_TIMEOUT_MS) { mIoThreadJob?.join() }
+        withTimeoutOrNull(IO_THREAD_JOIN_TIMEOUT_MS) { worker?.join() }
             ?: Log.w(TAG, "I/O worker did not terminate before close")
     }
 
