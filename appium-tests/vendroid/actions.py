@@ -3,7 +3,7 @@ import os
 from appium.webdriver import Remote
 from selenium.webdriver.support.ui import WebDriverWait
 
-from vendroid.utils import get_wait, wait_for_element
+from vendroid.utils import CONTROL_TIMEOUT_SECONDS, get_wait, wait_for_element
 
 
 _BLISS_ANR_CONTROLS = (
@@ -48,9 +48,9 @@ def _scan_lookup(driver: Remote):
     return find
 
 
-def wait_for_scan_element(driver: Remote, xpath: str, timeout: int = 15):
+def wait_for_scan_element(driver: Remote, xpath: str):
     find = _scan_lookup(driver)
-    return get_wait(driver, timeout).until(lambda _: find(xpath))[0]
+    return get_wait(driver, CONTROL_TIMEOUT_SECONDS).until(lambda _: find(xpath))[0]
 
 
 def tap_install_ventoy(driver: Remote):
@@ -286,7 +286,10 @@ def confirm_lay_flat_sheet(driver: Remote):
         return button
 
     # Never retry a click that might have started a write.
-    get_wait(driver, 15).until(ready, message="Missing lay-flat explanation or Continue button").click()
+    button = get_wait(driver, CONTROL_TIMEOUT_SECONDS).until(
+        ready, message="Missing lay-flat explanation or Continue button",
+    )
+    button.click()
 
 
 SUCCESS_POLL_SECONDS = 2.0

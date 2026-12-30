@@ -704,6 +704,25 @@ class UsbPermissionTest(unittest.TestCase):
 
 
 class WaitPollingTest(unittest.TestCase):
+    def test_default_control_deadline_allows_a_second_lookup_after_a_slow_frame(self):
+        driver = Mock()
+        clock = [0.0]
+        button = Mock()
+
+        def lookup(**kwargs):
+            if not clock[0]:
+                clock[0] += 4.2
+                raise StaleElementReferenceException("stalled during recomposition")
+            return button
+
+        driver.find_element.side_effect = lookup
+        with (patch.object(utils.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(utils.time, "sleep") as pause):
+            self.assertIs(utils.wait_for_element(driver, '//*[@resource-id="writeImageButton"]'), button)
+        self.assertEqual(driver.find_element.call_count, 2)
+        pause.assert_called_once_with(0.5)
+        self.assertEqual(utils.get_wait(driver)._timeout, 15)
+
     def test_wait_for_success_uses_strict_textview_xpath_and_two_second_polling(self):
         driver = Mock()
         with patch.object(actions, "wait_for_element") as wait:
