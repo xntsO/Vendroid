@@ -78,6 +78,25 @@ PY""")
         self.assertNotIn("SIGKILL", result.stderr)
         self.assert_guest_stopped()
 
+    def test_ci_skips_debug_overlay_and_window_transitions_only(self):
+        result = self.launch(controller="xhci")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "adb-calls").read_text().splitlines()
+        settings = [line for line in calls if "settings put" in line]
+        self.assertEqual(settings, [
+            "-s localhost:5556 shell settings put system pointer_location 0",
+            "-s localhost:5556 shell settings put global window_animation_scale 0",
+            "-s localhost:5556 shell settings put global transition_animation_scale 0",
+        ])
+        self.assertLess(calls.index(settings[-1]), calls.index("-s localhost:5556 install -r ../apk/test.apk"))
+
+    def test_interactive_guest_keeps_pointer_and_default_animations(self):
+        result = self.launch(extra_env={"GITHUB_ACTIONS": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "adb-calls").read_text().splitlines()
+        self.assertEqual([line for line in calls if "settings put" in line],
+                         ["-s localhost:5556 shell settings put system pointer_location 1"])
+
     def test_preview_screenshots_follow_xhci_storage(self):
         result = self.launch(controller="xhci")
         self.assertEqual(result.returncode, 0, result.stderr)
