@@ -1,5 +1,5 @@
 name: Build and test
-run-name: Unit timeout drill ${{ inputs.validation_id }}
+run-name: Read worker regression check ${{ inputs.validation_id }}
 on:
   workflow_dispatch:
     inputs:
@@ -61,7 +61,7 @@ jobs:
           retention-days: 5
 
   unit-tests-and-lint:
-    name: Reproduce a stalled reader and exercise the CI timeout
+    name: Run Android unit suite with isolated EOF candidate
     needs: android-inputs
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -83,7 +83,7 @@ jobs:
         env:
           ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2
         run: |
-          ./gradlew --init-script scripts/ci/unit-tests.init.gradle verifyDependencyLicenses testFossDebugUnitTest --tests '*EofStallDrillTest'
+          ./gradlew --init-script scripts/ci/unit-tests.init.gradle verifyDependencyLicenses testFossDebugUnitTest
           cd app/build/test-results/testFossDebugUnitTest
           sha256sum TEST-*.xml > SHA256SUMS
 

@@ -150,6 +150,24 @@ class GuestCrashTest(unittest.TestCase):
                 path.write_text(original.replace(before, after))
                 verify_guest_crash(self.root)
 
+    def test_only_transport_loss_during_a_later_app_reset_can_replace_an_offline_reply(self):
+        path = self.root / "junit.xml"
+        original = path.read_text()
+        reset = "pm clear io.github.xntso.vendroid"
+        for detail in ("timed out after 20000ms", "error: closed", "device not found",
+                       "adb: device 'localhost:5556' not found", "Can't find service: package"):
+            with self.subTest(detail=detail):
+                path.write_text(original.replace("pm clear; Command output: adb: device offline", f"{reset} {detail}"))
+                verify_guest_crash(self.root)
+        for command in ("write image timed out after 20000ms", f"{reset} permission denied",
+                        f"{reset} adb: device 'another-device' not found"):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                path.write_text(original.replace("pm clear; Command output: adb: device offline", command))
+                verify_guest_crash(self.root)
+        path.write_text(original.replace("failed on setup", "failed on teardown"))
+        with self.assertRaises(ValueError):
+            verify_guest_crash(self.root)
+
     def test_failed_firmware_or_storage_does_not_get_a_retry(self):
         (self.root / "validation/secure-boot.json").write_text('{"passed": false}')
         with self.assertRaises(ValueError):
