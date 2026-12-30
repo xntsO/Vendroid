@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -29,6 +30,9 @@ import java.util.Random
 @Config(application = VendroidApplication::class)
 class WorkerServiceFlowTest {
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
+
+    @AfterEach
+    fun stopWorkers() = coroutineScope.stopTestWorkers()
 
     private fun testBasicWriteVerifyFlow(devSize: Int, blockSize: Int) = runBlocking {
         val random = Random()
