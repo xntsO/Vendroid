@@ -332,10 +332,12 @@ jobs:
           key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Unit tests
+        # Limit startup and uninterruptible workers too. Leave time for the report upload.
+        timeout-minutes: 15
         env:
           ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2
         run: |
-          ./gradlew verifyDependencyLicenses testFossDebugUnitTest
+          ./gradlew --init-script scripts/ci/unit-tests.init.gradle verifyDependencyLicenses testFossDebugUnitTest
           cd app/build/test-results/testFossDebugUnitTest
           sha256sum TEST-*.xml > SHA256SUMS
 
