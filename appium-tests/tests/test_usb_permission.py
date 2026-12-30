@@ -305,7 +305,7 @@ class BlissScanDialogTest(unittest.TestCase):
     def test_launcher_blocks_a_rescan_until_wait_then_install_is_tapped_once(self):
         install = Mock()
         self.driver.find_elements.side_effect = [[], [self.title, self.button], [install]]
-        actions.tap_install_ventoy(self.driver, timeout=15)
+        actions.tap_install_ventoy(self.driver)
         self.wait.assert_called_once_with(self.driver, 15)
         self.button.click.assert_called_once_with()
         install.click.assert_called_once_with()
@@ -316,20 +316,58 @@ class BlissScanDialogTest(unittest.TestCase):
 
     def test_system_ui_alert_over_permission_still_requires_real_grant(self):
         title = _fake_element(resource_id="android:id/alertTitle", text="System UI isn't responding")
+        grant = Mock()
         ok = _fake_element(resource_id="android:id/button1")
         granted = _fake_element(content_desc="Permission granted")
-        self.driver.find_elements.side_effect = [[], [title, self.button], [ok], [granted]]
-        with patch.object(actions, "wait_for_element") as grant:
-            actions.grant_usb_permission(self.driver)
-        grant.return_value.click.assert_called_once_with()
+        self.driver.find_elements.side_effect = [[grant], [], [title, self.button], [ok], [granted]]
+        actions.grant_usb_permission(self.driver)
+        grant.click.assert_called_once_with()
         self.button.click.assert_called_once_with()
         ok.click.assert_called_once_with()
+        self.assertEqual(self.wait.call_args_list, [call(self.driver, 15)] * 2)
+        self.assertEqual(self.driver.find_elements.call_count, 5)
+
+    def test_identity_still_needs_the_matching_version_and_foreground_package(self):
+        from tests import test_qemu
+
+        profile = Mock(package=test_qemu.package_name, app_name="Vendroid")
+        profile.version.return_value = "0.3.0"
+        self.driver.current_package = "com.android.launcher3"
+        self.driver.find_elements.side_effect = [[], [self.title, self.button], [Mock()]]
+        with patch.object(test_qemu, "configured_version", return_value="0.3.0"), self.assertRaises(AssertionError):
+            test_qemu.validation_identity(self.driver, profile)
+        self.button.click.assert_called_once_with()
+        self.driver.find_elements.assert_called_with("xpath", '//*[@text="Vendroid v0.3.0"]')
+
+    def test_alert_after_selecting_a_drive_does_not_repeat_selection(self):
+        row = _fake_element(resource_id="usbDeviceListItem")
+        confirmation = _fake_element(resource_id="writeImageButton")
+        self.driver.find_elements.side_effect = [[row], [], [self.title, self.button], [confirmation]]
+        actions.select_first_usb_device_if_multiple(self.driver)
         self.wait.assert_called_once_with(self.driver, 15)
-        self.assertEqual(self.driver.find_elements.call_count, 4)
+        row.click.assert_called_once_with()
+        self.button.click.assert_called_once_with()
+
+    def test_grant_control_is_required_after_waiting_for_system_ui(self):
+        self.driver.find_elements.side_effect = [[], [self.title, self.button], [], [], []]
+        with self.assertRaises(TimeoutException):
+            actions.grant_usb_permission(self.driver)
+        self.button.click.assert_called_once_with()
+        self.wait.assert_called_once_with(self.driver, 15)
+        self.driver.find_elements.assert_called_with("xpath", '//*[@resource-id="grantUsbPermissionButton"]')
+
+    def test_wait_button_that_goes_stale_is_never_clicked_again(self):
+        install = Mock()
+        self.button.click.side_effect = StaleElementReferenceException("Android already closed the alert")
+        self.driver.find_elements.side_effect = [[], [self.title, self.button], [], [install]]
+        self.wait.return_value = utils.get_wait(self.driver, timeout=2, poll_frequency=0.01)
+        actions.tap_install_ventoy(self.driver)
+        self.button.click.assert_called_once_with()
+        install.click.assert_called_once_with()
 
     def test_a_stuck_system_dialog_cannot_extend_the_deadline_or_confirm_a_grant(self):
         self.driver.find_elements.side_effect = [[], [self.title, self.button], [], [], []]
-        with patch.object(actions, "wait_for_element") as grant, self.assertRaises(TimeoutException):
+        with patch.object(actions, "wait_for_scan_element") as grant, self.assertRaises(TimeoutException):
             actions.grant_usb_permission(self.driver)
         self.wait.assert_called_once_with(self.driver, 15)
         grant.return_value.click.assert_called_once_with()
@@ -339,8 +377,10 @@ class BlissScanDialogTest(unittest.TestCase):
     def test_never_wait_on_vendroid_or_other_alerts_or_click_close(self):
         for label in ("Vendroid isn't responding", "Appium Settings isn't responding", "System UI keeps stopping"):
             title = _fake_element(resource_id="android:id/alertTitle", text=label)
-            self.driver.find_elements.return_value = [title, self.button]
-            self.assertIsNone(actions._bliss_wait_button(self.driver))
+            self.driver.find_elements.side_effect = [[], [title, self.button]] * 4
+            with self.assertRaises(TimeoutException):
+                actions.tap_install_ventoy(self.driver)
+        self.driver.find_elements.side_effect = None
         self.button.click.assert_not_called()
         for button in (
             _fake_element(resource_id="android:id/aerr_close", text="Close app"),
@@ -433,6 +473,9 @@ class DeviceSelectionTrace:
 
 
 class UsbDeviceSelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, VENDROID_TEST_USB_BUS=""))
+
     def select(self, trace):
         with patch.object(actions, "get_wait", return_value=trace) as wait:
             actions.select_first_usb_device_if_multiple(trace)
@@ -481,9 +524,12 @@ class UsbDeviceSelectionTest(unittest.TestCase):
 
 
 class UsbPermissionTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, VENDROID_TEST_USB_BUS=""))
+
     def grant(self, trace):
         button = Mock()
-        with patch.object(actions, "wait_for_element", return_value=button), \
+        with patch.object(actions, "wait_for_scan_element", return_value=button), \
                 patch.object(actions, "get_wait", return_value=trace) as wait:
             actions.grant_usb_permission(trace)
         wait.assert_called_once_with(trace, 15)
@@ -615,7 +661,7 @@ class UsbPermissionTest(unittest.TestCase):
                 polls[0] += 1
                 return [stale] if polls[0] == 1 else [ready]
 
-        with patch.object(actions, "wait_for_element"):
+        with patch.object(actions, "wait_for_scan_element"):
             actions.grant_usb_permission(FlakyDriver())
         self.assertEqual(polls[0], 2)
 
