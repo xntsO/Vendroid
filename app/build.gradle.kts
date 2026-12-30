@@ -2,6 +2,7 @@
 
 import java.security.MessageDigest
 import java.util.Locale
+import org.gradle.process.CommandLineArgumentProvider
 
 val pinnedVentoyVersion = "1.1.18"
 val ventoyPayloadArchive = providers.gradleProperty("ventoyPayloadArchive")
@@ -47,6 +48,23 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.android.junit5)
     alias(libs.plugins.robolectric.junit5)
+}
+
+// Use the existing Mockito version at JVM startup. Self-attachment is restricted
+// on newer JDKs. Resolve only the agent jar and only when a test task needs it.
+abstract class MockitoAgentArguments : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agent: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-javaagent:${agent.singleFile.absolutePath}")
+}
+
+val mockitoAgent = configurations.create("mockitoAgent") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val mockitoArguments = objects.newInstance<MockitoAgentArguments>().apply {
+    agent.from(mockitoAgent)
 }
 
 // The vendored License folder and source lock describe exactly one Ventoy release.
@@ -189,6 +207,7 @@ android {
         }
         unitTests.all {
             it.useJUnitPlatform()
+            it.jvmArgumentProviders.add(mockitoArguments)
             it.maxHeapSize = "4g"
             it.systemProperty("robolectric.dependency.proxy.host", project.findProperty("systemProp.https.proxyHost") ?: System.getenv("ROBOLECTRIC_PROXY_HOST"))
             it.systemProperty("robolectric.dependency.proxy.port", project.findProperty("systemProp.https.proxyPort") ?: System.getenv("ROBOLECTRIC_PROXY_PORT"))
@@ -241,6 +260,7 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.mockito.core)
+    mockitoAgent(libs.mockito.core)
     testImplementation(libs.robolectric)
     testImplementation(libs.test.core)
 }
